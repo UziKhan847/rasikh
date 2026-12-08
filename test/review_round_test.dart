@@ -46,6 +46,9 @@ class _Engine implements FollowEngine {
   void setPosition(int word) {}
   @override
   void setView(List<(int, int)> ranges) {}
+
+  @override
+  void setStrict(bool on) {}
   @override
   Future<void> stop() async => listening = false;
   @override

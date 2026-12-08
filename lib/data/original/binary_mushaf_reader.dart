@@ -58,6 +58,7 @@ class SharedSprite {
     required this.height,
     required this.kind,
     required this.value,
+    this.colour = false,
   });
 
   final int sprX;
@@ -66,6 +67,10 @@ class SharedSprite {
   final int height;
   final SharedKind kind;
   final int value; // the digit for SharedKind.digit
+
+  /// In shared_colour.webp (RGBA, drawn as it is), not shared.webp (alpha,
+  /// tinted): the Bahrainy set's āyah markers and banner frames.
+  final bool colour;
 }
 
 /// One placement of a shared sprite on a page.
@@ -131,6 +136,7 @@ class MushafReader {
     sharedAtlasHeight = _bytes.getUint16(30, e);
     _hasLayers = _recordSize >= kRecordSizeV3 && _bytes.getUint8(5) & kFlagHasLayers != 0;
     _hasGroups = _recordSize >= kRecordSizeV3 && _bytes.getUint8(5) & kFlagHasGroups != 0;
+    final colourShared = _bytes.getUint8(5) & kFlagHasColourShared != 0;
 
     _pageTable = kHeaderSize + _sharedCount * _sharedEntry;
     _records = _pageTable + _pageCount * _pageEntry;
@@ -146,6 +152,7 @@ class MushafReader {
         // (A kind from a newer set: drawn, as a border would be.)
         kind: SharedKind.values.elementAtOrNull(_bytes.getUint8(o + 8)) ?? SharedKind.border,
         value: _bytes.getUint8(o + 9),
+        colour: colourShared && _bytes.getUint8(o + 10) == 1,
       );
     }, growable: false);
 

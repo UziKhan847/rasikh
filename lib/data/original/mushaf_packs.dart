@@ -2,7 +2,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
-import '../mushaf.dart' show kIndoPakPrint, kNewMadaniPrint, kOldMadani;
+import '../mushaf.dart' show kBahrainiPrint, kIndoPakPrint, kNewMadaniPrint, kOldMadani;
 import 'original_atlas.dart' show OriginalTier;
 
 /// A printed muṣḥaf's files on this device: where they are and which tiers.
@@ -29,7 +29,7 @@ class MushafPacks {
   MushafPacks._();
 
   /// The scripts that need a pack.
-  static const scripts = {kOldMadani, kNewMadaniPrint, kIndoPakPrint};
+  static const scripts = {kOldMadani, kNewMadaniPrint, kBahrainiPrint, kIndoPakPrint};
 
   /// The folders chosen, by script (the settings' map).
   static Map<String, String> dirs = {};
@@ -42,6 +42,7 @@ class MushafPacks {
   static const sizesMb = {
     kOldMadani: {OriginalTier.high: 136, OriginalTier.low: 80},
     kNewMadaniPrint: {OriginalTier.high: 147, OriginalTier.low: 84},
+    kBahrainiPrint: {OriginalTier.high: 136, OriginalTier.low: 81},
     kIndoPakPrint: {OriginalTier.high: 153, OriginalTier.low: 107},
   };
 
@@ -51,6 +52,9 @@ class MushafPacks {
   /// The Indo-Pak set's first version has no shared atlas (its second
   /// does: its frames and circles); either is a pack.
   static bool _needsShared(String script) => script != kIndoPakPrint;
+
+  /// The Bahrainy set's markers and banners are in their own colours.
+  static bool _needsColour(String script) => script == kBahrainiPrint;
 
   /// The edition [root]'s pages.json says it is (`tool/gen_print_layout.py`
   /// writes it first), or null.
@@ -131,6 +135,7 @@ class MushafPacks {
     bool isTier(String t) =>
         File(sep(t, 'mushaf_manifest.bin')).existsSync() &&
         (!_needsShared(script) || File(sep(t, 'shared.webp')).existsSync()) &&
+        (!_needsColour(script) || File(sep(t, 'shared_colour.webp')).existsSync()) &&
         File(sep(sep(t, 'pages'), '1.webp')).existsSync();
 
     var root = d.absolute.path;

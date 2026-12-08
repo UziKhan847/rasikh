@@ -53,6 +53,12 @@ EDITIONS = {
                 svgs='docs/new_madani/new_madani_vector.zip',
                 prefix='new_madani_vector/pages/', fixed=None,
                 layout='assets/quran/mushaf_n_layout.json', px=13.6, pitch=205.875),
+    # The Bahraini muṣḥaf (ʿUthmān Ṭāhā's, after the 1422): 5 px a PDF point.
+    'bahraini': dict(id='bahraini', root=os.environ.get('BH_ROOT', 'assets/quran/bahraini'),
+                     svgs='docs/bahrainy_mushaf_files.zip', inner='svgs.zip',
+                     prefix='svg/', fixed=None,
+                     layout=os.environ.get('BH_LAYOUT', 'assets/quran/mushaf_b_layout.json'),
+                     px=5 * 72 / 25.4, pitch=191.0),
 }
 ED = EDITIONS[sys.argv[1] if len(sys.argv) > 1 else 'old']
 HIGH = f"{ED['root']}/high/mushaf_manifest.bin"
@@ -135,6 +141,11 @@ def svg_order(z, page):
             out.append((su, ve, HIZB, 0))
         else:
             raise SystemExit(f'p.{page}: unknown id {i}')
+    # The Bahraini pages draw a banner's frame within its name (NM…frame…);
+    # the manifest has it apart, as the sūrah's border.
+    for k in [k for k in out if k[2] == NAME]:
+        if (k[0], 0, BORDER, 0) not in out:
+            out.insert(out.index(k), (k[0], 0, BORDER, 0))
     return out
 
 
@@ -232,7 +243,16 @@ def main():
             y0 = centres[0]
         else:
             ends = [(i[4] / 4 + frame[3] * i[2] / 32768 / 2) for i in insts if shared[i[1]][4] == KIND_FRAME]
-            y0 = statistics.median(y % PITCH_PX for y in ends)
+            # Each frame's offset from the line grid, taken about the first's:
+            # offsets either side of a whole pitch (0.3 and 190.8) are
+            # neighbours, not half a line apart.
+            ref = ends[0] % PITCH_PX
+            y0 = statistics.median(
+                (y - ref + PITCH_PX / 2) % PITCH_PX - PITCH_PX / 2 + ref for y in ends)
+            # The first line's: the grid's line nearest the page's top line
+            # (its text, or a header there).
+            top = min(cy(k) for k in order if k[2] in (WORD, END, BORDER, BASMALA))
+            y0 += round((top - y0) / PITCH_PX) * PITCH_PX
             row_of = lambda k: round((cy(k) - y0) / PITCH_PX)
         page_geo[str(p)] = [round(cx / PX_PER_MM, 3), round(y0 / PX_PER_MM, 3)]
 

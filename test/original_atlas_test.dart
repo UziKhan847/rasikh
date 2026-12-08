@@ -604,11 +604,11 @@ void main() {
     expect(find.text('Generated'), findsOneWidget);
     expect(find.text('Original'), findsOneWidget);
     final chips = tester.widgetList<ChoiceChip>(find.byType(ChoiceChip)).toList();
-    expect(chips, hasLength(5));
-    // (A phone: the original New Madani and Indo-Pak, their files not
-    // here — Old Madani's folder isn't theirs — and no way yet to get them
-    // there, are greyed out.)
-    expect([for (final c in chips) c.onSelected != null], [true, true, true, false, false]);
+    expect(chips, hasLength(6));
+    // (A phone: the original New Madani, the Bahrainy and Indo-Pak, their
+    // files not here — Old Madani's folder isn't theirs — and no way yet to
+    // get them there, are greyed out.)
+    expect([for (final c in chips) c.onSelected != null], [true, true, true, false, false, false]);
     await tester.tap(find.text('Madani 1405'));
     await tester.pump();
     expect(picked, [kOldMadani]);

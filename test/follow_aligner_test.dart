@@ -249,6 +249,85 @@ void main() {
     });
   });
 
+  // Strict (revealing hidden words): a slip from 58:3 into 58:4 mustn't
+  // reveal the rest of 58:3.
+  group('strict', () {
+    /// Heard reciting the words [idx], in order (the window carrying over).
+    Iterable<List<String>> say(List<int> idx) sync* {
+      final said = <String>[];
+      for (final i in idx) {
+        said.add(bare[i]);
+        final window = said.sublist(math.max(0, said.length - 6));
+        yield [...window.sublist(0, window.length - 1), bare[i].substring(0, (bare[i].length + 1) ~/ 2)];
+        yield window;
+      }
+    }
+
+    List<int> range(int a, int b) => [for (var i = a; i < b; i++) i];
+
+    test('slipping into the next āyah: it stays, and says where they are', () {
+      final a = FollowAligner(bare, surahOf, ayahOf: ayahOf)..strict = true;
+      final v3 = firstOf['58:3']!, v4 = firstOf['58:4']!;
+      a.setPosition(v3);
+      final events = <FollowEvent>[];
+      for (final h in say([...range(v3, v3 + 5), ...range(v4, v4 + 14)])) {
+        events.addAll(a.update(h));
+      }
+      expect(refs[a.heard], startsWith('58:3:'), reason: 'not moved past 58:3');
+      // (A word on at most: the model may take the next for a missed one.)
+      expect(a.heard, lessThan(v3 + 7));
+      final away = events.whereType<FollowElsewhere>().toList();
+      expect(away, hasLength(1), reason: 'said once');
+      expect(refs[away.single.word], startsWith('58:4:'));
+    });
+
+    test('the āyah recited to its end: on into the next, as ever', () {
+      final a = FollowAligner(bare, surahOf, ayahOf: ayahOf)..strict = true;
+      final v3 = firstOf['58:3']!, v5 = firstOf['58:5']!;
+      a.setPosition(v3);
+      for (final h in say(range(v3, v5 + 3))) {
+        expect(a.update(h).whereType<FollowElsewhere>(), isEmpty);
+      }
+      expect(refs[a.heard], anyOf(startsWith('58:5:'), startsWith('58:4:')));
+      expect(a.heard, greaterThan(v5 - 3));
+    });
+
+    test('back to the āyah\'s start (a repeat): it goes back', () {
+      final a = FollowAligner(bare, surahOf, ayahOf: ayahOf)..strict = true;
+      final v3 = firstOf['58:3']!;
+      a.setPosition(v3);
+      for (final h in say(range(v3, v3 + 12))) {
+        a.update(h);
+      }
+      expect(a.heard, greaterThan(v3 + 8));
+      for (final h in say(range(firstOf['58:2']!, firstOf['58:2']! + 8))) {
+        a.update(h);
+      }
+      expect(refs[a.heard], startsWith('58:2:'));
+    });
+
+    test('not yet sure of the place (a wrong first guess): not locked, it finds them', () {
+      final a = FollowAligner(bare, surahOf, ayahOf: ayahOf)..strict = true;
+      // Placed at 58:3, but they're reciting 58:7 from the start.
+      a.setPosition(firstOf['58:3']!);
+      final v7 = firstOf['58:7']!;
+      for (final h in say(range(v7, v7 + 16))) {
+        a.update(h);
+      }
+      expect(refs[a.heard], startsWith('58:7:'));
+    });
+
+    test('not strict: the slip is followed (as before)', () {
+      final a = FollowAligner(bare, surahOf, ayahOf: ayahOf);
+      final v3 = firstOf['58:3']!, v4 = firstOf['58:4']!;
+      a.setPosition(v3);
+      for (final h in say([...range(v3, v3 + 5), ...range(v4, v4 + 14)])) {
+        a.update(h);
+      }
+      expect(refs[a.heard], startsWith('58:4:'));
+    });
+  });
+
   test('a transcript is aligned in well under a millisecond', () {
     final a = FollowAligner(bare, surahOf);
     final from = firstOf['3:1']!;

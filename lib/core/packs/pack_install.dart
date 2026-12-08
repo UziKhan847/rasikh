@@ -152,7 +152,7 @@ abstract final class PackInstall {
     }
     return name == 'pages.json' ||
         name == 'signs.json' ||
-        RegExp('^$tier/(mushaf_manifest\\.bin|shared\\.webp|atlas_info\\.json|pages/[0-9]{1,4}\\.webp)\$')
+        RegExp('^$tier/(mushaf_manifest\\.bin|shared\\.webp|shared_colour\\.webp|atlas_info\\.json|pages/[0-9]{1,4}\\.webp)\$')
             .hasMatch(name);
   }
 

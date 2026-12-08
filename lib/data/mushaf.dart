@@ -29,9 +29,19 @@ const kNewMadaniPrint = 'newmadani';
 /// ([hasPrintMargins]).
 const kIndoPakPrint = 'indopakprint';
 
+/// The Bahrainy muṣḥaf (ʿUthmān Ṭāhā's, after the 1422: the same pages, but
+/// no sūrah header left alone on a page's last line, and its own kashīdas),
+/// drawn from its own atlases as the Madani prints are: `uthmani`'s text and
+/// tokens, its own pages and lines. Its āyah markers and banners are in
+/// their own colours (shared_colour.webp).
+const kBahrainiPrint = 'bahraini';
+
 /// Whether [script]'s pages are drawn from a print's own page atlases.
 bool isOriginalScript(String script) =>
-    script == kOldMadani || script == kNewMadaniPrint || script == kIndoPakPrint;
+    script == kOldMadani ||
+    script == kNewMadaniPrint ||
+    script == kBahrainiPrint ||
+    script == kIndoPakPrint;
 
 /// Whether [script]'s pages have a border and margins to show or leave out
 /// (the Indo-Pak print's scans are whole pages; the Madani sets are the
@@ -194,6 +204,7 @@ class MushafRepo {
       'indopak' => 'mushaf_i_layout.json',
       kOldMadani => 'mushaf_o_layout.json',
       kNewMadaniPrint => 'mushaf_n_layout.json',
+      kBahrainiPrint => 'mushaf_b_layout.json',
       kIndoPakPrint => 'mushaf_p_layout.json',
       _ => 'mushaf_u_layout.json',
     };
@@ -697,6 +708,7 @@ abstract final class MushafGeometry {
     'indopak': 17.1,
     kOldMadani: 16.875,
     kNewMadaniPrint: 16.595,
+    kBahrainiPrint: 17.444,
     // Its text block (13 lines) and its whole page are near enough the same
     // shape (.697, .700): one box for both.
     kIndoPakPrint: 18.81,

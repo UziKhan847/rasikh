@@ -13,7 +13,7 @@
   "backUp": "Back up",
   "restore": "Restore",
   "layout": "Layout",
-  "mushafFlow": "Mushaf flow",
+  "mushafFlow": "Running text",
   "afterVerse": "After a verse",
   "flowStop": "Stop",
   "flowContinue": "Continue",
@@ -1209,6 +1209,8 @@
   "edOriginal": "Original",
   "edNewMadani": "Madani 1422",
   "edOldMadani": "Madani 1405",
+  "edBahraini": "Bahrainy",
+  "@edBahraini": {"description": "The Bahrainy muṣḥaf (ʿUthmān Ṭāhā's, after the 1422): its own name for itself."},
   "edNoColouring": "Not on the original print: each word is drawn as printed.",
   "exPick": "Pick on the muṣḥaf",
   "exPickHint": "Tap the first page, swipe, tap the last",
@@ -1454,6 +1456,15 @@
   "followSearching": "Finding where you are…",
   "followPaused": "Paused",
   "followMicDenied": "Rāsikh can't use the microphone. Allow it in the system's settings.",
+  "followElsewhere": "You’re reciting {to}, still on {at}.",
+  "@followElsewhere": {
+    "description": "Strict following: reciting on in another āyah ({to}) than the one being followed ({at}); refs like 58:4.",
+    "placeholders": {
+      "to": {"type": "String"},
+      "at": {"type": "String"}
+    }
+  },
+  "followGoThere": "Go there",
   "followFailed": "Following couldn't start.",
   "followFound": "Found you at {ref}",
   "@followFound": {

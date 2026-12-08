@@ -344,6 +344,8 @@ class OriginalAtlas {
   static const pxPerMmOf = {
     kOldMadani: {OriginalTier.high: 16.0, OriginalTier.low: 10.0},
     kNewMadaniPrint: {OriginalTier.high: 13.6, OriginalTier.low: 8.5},
+    // (5 and 3.2 px a PDF point.)
+    kBahrainiPrint: {OriginalTier.high: 5 * 72 / 25.4, OriginalTier.low: 3.2 * 72 / 25.4},
     // (Its scan's px ÷ 16: the high tier is the scan's own size, low .72 of it.)
     kIndoPakPrint: {OriginalTier.high: 16.0, OriginalTier.low: 11.52},
   };
@@ -432,6 +434,15 @@ class OriginalAtlas {
   /// The atlas of shapes the pages share, once loaded.
   ui.Image? get shared => _shared;
 
+  /// The shared shapes drawn in their own colours (the Bahrainy set's
+  /// shared_colour.webp), once loaded; null for a set without.
+  ui.Image? get sharedColour => _sharedColour;
+  ui.Image? _sharedColour;
+  bool _sharedColourLoading = false;
+
+  /// Whether the set has shapes in its own colours.
+  late final bool hasColourShared = reader.shared.any((s) => s.colour);
+
   Future<ui.Image> _decode(Uint8List bytes) async {
     final codec = await ui.instantiateImageCodec(bytes);
     final frame = await codec.getNextFrame();
@@ -482,13 +493,32 @@ class OriginalAtlas {
         debugPrint('muṣḥaf shared atlas: $e');
       });
     }
+    if (hasColourShared && _sharedColour == null && !_sharedColourLoading) {
+      _sharedColourLoading = true;
+      _source.read('shared_colour.webp').then(_decode).then((image) {
+        _sharedColourLoading = false;
+        if (window.isHeld) {
+          _sharedColour = image;
+          window.pingAll();
+        } else {
+          image.dispose();
+        }
+      }, onError: (Object e) {
+        _sharedColourLoading = false;
+        debugPrint('muṣḥaf colour atlas: $e');
+      });
+    }
   }
 
   /// Completes once [page] can be drawn (held by the caller); false if it
   /// couldn't be loaded.
   Future<bool> whenReady(int page, {int maxMs = 5000}) async {
     for (var i = 0; i < maxMs / 10; i++) {
-      if (window.imageOf(page) != null && (_shared != null || !_hasShared)) return true;
+      if (window.imageOf(page) != null &&
+          (_shared != null || !_hasShared) &&
+          (_sharedColour != null || !hasColourShared)) {
+        return true;
+      }
       await Future<void>.delayed(const Duration(milliseconds: 10));
     }
     return false;
@@ -500,6 +530,8 @@ class OriginalAtlas {
     if (!window.isHeld) {
       _shared?.dispose();
       _shared = null;
+      _sharedColour?.dispose();
+      _sharedColour = null;
     }
   }
 
@@ -627,6 +659,10 @@ class OriginalPageData {
   /// Drawn in the ornament colour: the āyah frames (1) and the sūrah
   /// header's outline (2).
   late final Uint8List sharedOrnament;
+
+  /// Shared shapes in the colour atlas (1: [OriginalAtlas.sharedColour],
+  /// drawn as they are, before the page's sprites); the rest are tinted.
+  late final Uint8List sharedInColour;
 
   /// Page sprites in the ornament colour (1): the sūrah header's outline
   /// (drawn as the shared one is), and a whole page's border.
@@ -824,6 +860,7 @@ class OriginalPageData {
     sharedToken = Int32List(m);
     sharedRow = Int32List(m);
     sharedOrnament = Uint8List(m);
+    sharedInColour = Uint8List(m);
     // A marker's row is its frame's: its digits stand a little off the line.
     final frameRow = <int, int>{};
     for (final e in instances.indexed) {
@@ -853,6 +890,7 @@ class OriginalPageData {
         sharedX[i] = q.x + dx;
         sharedY[i] = q.y + dy;
       }
+      if (s.colour) sharedInColour[i] = 1;
       sharedOrnament[i] = switch (s.kind) {
         SharedKind.ayahFrame => 1,
         SharedKind.border || SharedKind.pageFrame => 2,

@@ -58,6 +58,10 @@ class FakeEngine implements FollowEngine {
   @override
   void setView(List<(int, int)> ranges) => views.add(ranges);
 
+  bool strict = false;
+  @override
+  void setStrict(bool on) => strict = on;
+
   @override
   Future<void> stop() async => listening = false;
 

@@ -455,6 +455,7 @@ class _MushafPageScreenState extends State<MushafPageScreen>
     FollowSession.instance.word.addListener(_followWordL);
     FollowSession.instance.jumps.addListener(_followJumpL);
     FollowSession.instance.status.addListener(_followStatusL);
+    FollowSession.instance.elsewhere.addListener(_followElsewhereL);
     // Fed a recording in place of the microphone (desktop, for checking
     // the whole of it): following starts by itself.
     if (widget.home && FollowDebug.feedFile != null) {
@@ -991,6 +992,12 @@ class _MushafPageScreenState extends State<MushafPageScreen>
     }
   }
 
+  /// Strict following (revealing what's recited) heard them on in another
+  /// āyah: said, theirs to go to.
+  void _followElsewhereL() {
+    if (mounted) showFollowElsewhere(context, this);
+  }
+
   /// Back from the cards still revealing what's recited: ours again.
   void _adoptMemoFollow() {
     final fs = FollowSession.instance;
@@ -1042,7 +1049,7 @@ class _MushafPageScreenState extends State<MushafPageScreen>
     if (_following) _update(() => _hifzTool = _HifzTool.none);
     _update(() => _memoFollow = true);
     _memoEndSeen = m.revealedEnd;
-    final ok = await startFollow(context, this, g, w < 0 ? 0 : w);
+    final ok = await startFollow(context, this, g, w < 0 ? 0 : w, strict: true);
     if (mounted && !ok) _update(() => _memoFollow = false);
     if (ok) _followSetView();
   }
@@ -1508,6 +1515,7 @@ class _MushafPageScreenState extends State<MushafPageScreen>
     FollowSession.instance.word.removeListener(_followWordL);
     FollowSession.instance.jumps.removeListener(_followJumpL);
     FollowSession.instance.status.removeListener(_followStatusL);
+    FollowSession.instance.elsewhere.removeListener(_followElsewhereL);
     if (identical(FollowSession.instance.owner, this)) FollowSession.instance.stop();
     WbwAudio.instance.stop();
     AyahAudio.instance.stop();

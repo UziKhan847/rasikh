@@ -18,6 +18,7 @@
 //      0  u32  magic 'MUSF'
 //      4  u8   version (2)
 //      5  u8   flags  bit0 ids · bit1 page size · bit2 shared instances
+//                     bit3 layers (v3) · bit4 page groups · bit5 colour shared atlas
 //      6  u16  page-table entry size        (24)
 //      8  u32  pageCount
 //     12  u32  recordCount     (page sprites, all pages)
@@ -34,7 +35,9 @@
 //      +8 u8 kind (0 border, 1 basmala, 2 surahWord, 3 ayahFrame, 4 digit,
 //                  5 hizb ۞, 6 sajdah sign, 7 a whole āyah number,
 //                  8 a piece of the page's frame or a rule)
-//      +9 u8 value (the digit for kind 4, else 0)   +10 u16 reserved
+//      +9 u8 value (the digit for kind 4, else 0)
+//      +10 u8 atlas (flag bit5: 1 shared_colour.webp, RGBA as it is; else 0
+//             shared.webp, alpha, tinted)   +11 u8 reserved
 //
 //   PAGE TABLE — pageCount x 24
 //      +0  u32 firstRecord   +4  u16 recordCount  +6  u16 pageNum
@@ -75,6 +78,9 @@ const int kFlagHasPageSize = 1 << 1;
 const int kFlagHasShared = 1 << 2;
 const int kFlagHasLayers = 1 << 3; // v3
 const int kFlagHasGroups = 1 << 4; // v3: whole pages, each record's group
+/// The set has shared_colour.webp: a shared sprite whose byte +10 is 1 is
+/// in it (RGBA, drawn as it is; the Bahrainy set's markers and frames).
+const int kFlagHasColourShared = 1 << 5;
 
 const double kInstanceScaleOne = 32768;
 const double kInstancePosUnits = 4;

@@ -83,6 +83,7 @@ class _MemorizeCardsScreenState extends State<MemorizeCardsScreen> {
     _marking.addListener(_changed);
     FollowSession.instance.word.addListener(_heard);
     FollowSession.instance.status.addListener(_followStatus);
+    FollowSession.instance.elsewhere.addListener(_followElsewhere);
     // Revealing what's recited, carried over from the page: ours now.
     final fs = FollowSession.instance;
     if (fs.active && identical(fs.owner, #memorize)) {
@@ -329,7 +330,7 @@ class _MemorizeCardsScreenState extends State<MemorizeCardsScreen> {
     final (g, w) = MushafRepo.tokenAt(_script, _c.nextHiddenWord);
     setState(() => _listening = true);
     _endSeen = _c.revealedEnd;
-    final ok = await startFollow(context, this, g, w < 0 ? 0 : w);
+    final ok = await startFollow(context, this, g, w < 0 ? 0 : w, strict: true);
     if (mounted && !ok) setState(() => _listening = false);
     if (ok) _setView();
   }
@@ -366,10 +367,16 @@ class _MemorizeCardsScreenState extends State<MemorizeCardsScreen> {
     }
   }
 
+  /// Heard reciting on in another āyah: said, theirs to go to.
+  void _followElsewhere() {
+    if (mounted) showFollowElsewhere(context, this);
+  }
+
   @override
   void dispose() {
     FollowSession.instance.word.removeListener(_heard);
     FollowSession.instance.status.removeListener(_followStatus);
+    FollowSession.instance.elsewhere.removeListener(_followElsewhere);
     if (identical(FollowSession.instance.owner, this)) FollowSession.instance.stop();
     _scroll.dispose();
     _c.removeListener(_changed);

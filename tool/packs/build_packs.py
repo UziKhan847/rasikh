@@ -28,7 +28,7 @@ import sys
 import zipfile
 
 SOURCES = {'newmadani': 'assets/quran/new_madani', 'oldmadani': 'assets/quran/old_madani',
-           'indopakprint': 'assets/quran/indopak_print'}
+           'bahraini': 'assets/quran/bahraini', 'indopakprint': 'assets/quran/indopak_print'}
 OUT = 'build/packs'
 FIXED = (2024, 1, 1, 0, 0, 0)
 
@@ -38,7 +38,7 @@ def files_of(src, tier):
     for n in ('pages.json', 'signs.json'):
         if os.path.exists(f'{src}/{n}'):
             names.append(n)
-    for n in ('mushaf_manifest.bin', 'shared.webp', 'atlas_info.json'):
+    for n in ('mushaf_manifest.bin', 'shared.webp', 'shared_colour.webp', 'atlas_info.json'):
         if os.path.exists(f'{src}/{tier}/{n}'):
             names.append(f'{tier}/{n}')
     pages = sorted(os.listdir(f'{src}/{tier}/pages'), key=lambda n: int(n.split('.')[0]))

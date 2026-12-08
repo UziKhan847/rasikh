@@ -28,6 +28,13 @@ class FollowLost extends FollowEvent {
   const FollowLost();
 }
 
+/// Strict ([FollowAligner.strict]): they're reciting on, past the āyah
+/// they're on, at [word] — not moved there; theirs to say.
+class FollowElsewhere extends FollowEvent {
+  final int word;
+  const FollowElsewhere(this.word);
+}
+
 class FollowAlignerSettings {
   /// The transcript's last words matched against the muṣḥaf.
   final int tailWords;
@@ -125,6 +132,54 @@ class FollowAligner {
     }
   }
 
+  /// Strict: once placed, only the āyah they're on is listened for, word by
+  /// word to its end, then the next. Reciting on elsewhere (a slip ahead)
+  /// doesn't move it: [FollowElsewhere] says where, once a few transcripts
+  /// agree. Going back still moves (nothing is revealed by it).
+  bool strict = false;
+
+  /// Strict: where reciting on was last heard, and how many transcripts
+  /// in a row have agreed; whether it's been said.
+  int? _awayAt;
+  int _awayHits = 0;
+  bool _awaySaid = false;
+
+  /// The last word of the āyah word [j] is in.
+  int _ayahEnd(int j) {
+    final ayah = ayahOf!;
+    var k = j;
+    while (k + 1 < ayah.length && ayah[k + 1] == ayah[j]) {
+      k++;
+    }
+    return k;
+  }
+
+  /// Strict, a match at [j] past the āyah they're on: not taken; said once
+  /// a few transcripts agree.
+  List<FollowEvent> _away(int j) {
+    final at = _awayAt;
+    _awayHits = at != null && j >= at && j - at <= 12 ? _awayHits + 1 : 1;
+    _awayAt = j;
+    if (_awayHits < settings.skipConfirm || _awaySaid) return const [];
+    _awaySaid = true;
+    return [FollowElsewhere(j)];
+  }
+
+  /// Words heard one after another since it was last placed (a page
+  /// shown, a word tapped, found elsewhere): strict locks only once it's
+  /// sure of the place — a wrong first guess while it's still looking
+  /// mustn't hold it there.
+  int _steady = 0;
+  static const _steadyWords = 3;
+
+  /// Strict, locked: how far on one transcript may move it (a word missed
+  /// by the model, no more: a phrase that comes again further on in the
+  /// āyah isn't jumped to).
+  static const _strictReach = 4;
+
+  bool get _locked =>
+      strict && _placed && _steady >= _steadyWords && ayahOf != null && _heard + 1 < words.length;
+
   /// The last word heard for sure (-1: none yet).
   int get heard => _heard;
   bool get lost => _lost;
@@ -191,6 +246,10 @@ class FollowAligner {
     _hits = 0;
     _misses = 0;
     _lost = false;
+    _awayAt = null;
+    _awayHits = 0;
+    _awaySaid = false;
+    _steady = 0;
   }
 
   /// One transcript ([FollowText.words]): what it moves.
@@ -211,7 +270,9 @@ class FollowAligner {
     // One word alone is too common to place: only "still here" or "next".
     final reach = t == 1 ? 1 : settings.lookahead;
     final from = math.max(0, _heard);
-    final to = math.min(words.length - 1, _heard + reach);
+    var to = math.min(words.length - 1, _heard + reach);
+    // Strict: no further than the end of the āyah they're on.
+    if (_locked) to = math.min(math.min(to, _heard + _strictReach), _ayahEnd(_heard + 1));
 
     var best = -1;
     var bestScore = -1.0;
@@ -226,6 +287,8 @@ class FollowAligner {
     if (bestScore < settings.matchThreshold) {
       // One word (a long madd, a held letter) is no sign of being lost.
       if (hyp.length >= 2) _misses++;
+      // Strict: looked for sooner (it only says, never moves on).
+      if (_locked && _misses >= 3 && hyp.length >= 3) return _strictNear(hyp);
       if (_misses >= settings.lostAfter && hyp.length >= 3) {
         // Nearby first: a few words back to a few lines on.
         final near = _near(hyp);
@@ -236,6 +299,9 @@ class FollowAligner {
       return const [];
     }
     _misses = 0;
+    _awayAt = null;
+    _awayHits = 0;
+    _awaySaid = false;
     if (!_agreed(best)) return const [];
     if (best == _pending) {
       _hits++;
@@ -247,6 +313,7 @@ class FollowAligner {
     // heard as soon as two words have gone past them.
     final target = _hits >= settings.confirmHits ? best : (t >= 2 ? best - 1 : _heard);
     if (target <= _heard) return const [];
+    _steady += target - _heard;
     _heard = target;
     _surah = surahOf[target];
     return [FollowProgress(target)];
@@ -313,6 +380,27 @@ class FollowAligner {
     _surah = surahOf[_heard];
     _resetTracking();
     return [on ? FollowProgress(_heard) : FollowJump(_heard)];
+  }
+
+  /// Strict, nothing matching in the āyah they're on: looked for near.
+  /// Back, they go back (a repeat); on, past the āyah, it's said, not taken.
+  List<FollowEvent> _strictNear(List<String> hyp) {
+    final t = math.min(settings.tailWords, hyp.length);
+    final tail = hyp.sublist(hyp.length - t);
+    final from = math.max(0, _heard - settings.nearBack);
+    final to = math.min(words.length - 1, _heard + settings.nearAhead);
+    final (best, score) = _choose([
+      for (var j = from; j <= to; j++) (j, _tailScore(tail, j)),
+    ]);
+    if (score < settings.matchThreshold + .08) {
+      return _misses >= settings.lostAfter ? const [FollowLost()] : const [];
+    }
+    if (best > _ayahEnd(_heard + 1)) return _away(best);
+    if (best >= _heard - 1) return const [];
+    _heard = best;
+    _surah = surahOf[_heard];
+    _resetTracking();
+    return [FollowJump(_heard)];
   }
 
   List<FollowEvent> _discover(List<String> hyp) {

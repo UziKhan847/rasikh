@@ -34,10 +34,40 @@ String followRef(int g) {
   return '$s:$a';
 }
 
+/// Strict following heard them reciting on in another āyah: says so, with
+/// a way to go there. For [owner]'s following only; call on
+/// [FollowSession.elsewhere] changing.
+void showFollowElsewhere(BuildContext context, Object owner) {
+  final fs = FollowSession.instance;
+  final to = fs.elsewhere.value, words = fs.words;
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  if (messenger == null) return;
+  if (to == null || words == null || !identical(fs.owner, owner)) {
+    messenger.hideCurrentSnackBar();
+    return;
+  }
+  final at = fs.word.value + 1;
+  messenger.showSnackBar(SnackBar(
+    persist: false,
+    duration: const Duration(seconds: 8),
+    content: Text(context.l10n.followElsewhere(
+      followRef(words.ayahOf[to]),
+      followRef(words.ayahOf[at.clamp(0, words.length - 1)]),
+    )),
+    action: SnackBarAction(
+      label: context.l10n.followGoThere,
+      onPressed: fs.goElsewhere,
+    ),
+  ));
+}
+
 /// Starts following from āyah [g], word [word0], for [owner] (the screen
 /// whose tool it is): the warning the first time, the model if it isn't
 /// here, then the mic. False (and why, said) if it didn't start.
-Future<bool> startFollow(BuildContext context, Object owner, int g, int word0) async {
+/// [strict]: hidden words are revealed as they're heard — a slip on to
+/// another āyah mustn't reveal what was skipped (see FollowSession.strict).
+Future<bool> startFollow(BuildContext context, Object owner, int g, int word0,
+    {bool strict = false}) async {
   final s = SettingsScope.of(context);
   final l = context.l10n;
   final messenger = ScaffoldMessenger.maybeOf(context);
@@ -56,6 +86,7 @@ Future<bool> startFollow(BuildContext context, Object owner, int g, int word0) a
   session.owner = owner;
   session.micId = s.followMic;
   session.keepRecordings = s.followKeep;
+  session.strict = strict;
   await session.start(model, g, word0);
   if (session.status.value == FollowStatus.failed) {
     messenger?.showSnackBar(SnackBar(

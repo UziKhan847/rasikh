@@ -80,6 +80,12 @@ class FollowResetAudio {
   const FollowResetAudio();
 }
 
+/// Strict following on or off (see FollowAligner.strict).
+class FollowSetStrict {
+  final bool on;
+  const FollowSetStrict(this.on);
+}
+
 class FollowShutdown {
   const FollowShutdown();
 }
@@ -136,6 +142,8 @@ Future<void> followWorkerMain(List<Object> args) async {
           w.resetAudio();
         case FollowResetAudio():
           w.resetAudio();
+        case FollowSetStrict(:final on):
+          w.aligner.strict = on;
         case FollowShutdown():
           w.free();
           inbox.close();
@@ -283,6 +291,7 @@ class _Worker {
           FollowProgress(:final word) => ('progress', word),
           FollowJump(:final word) => ('jump', word),
           FollowLost() => ('lost', -1),
+          FollowElsewhere(:final word) => ('elsewhere', word),
         });
       }
       toMain.send(FollowHeard(text, _lastPassMs, audio.length / kFollowSampleRate));

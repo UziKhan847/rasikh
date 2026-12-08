@@ -88,6 +88,9 @@ abstract class FollowEngine {
 
   /// The pages in view, best first (word ranges): see FollowAligner.setView.
   void setView(List<(int, int)> ranges);
+
+  /// Strict following: see FollowAligner.strict.
+  void setStrict(bool on);
   Future<void> stop();
   Future<void> dispose();
 }
@@ -111,6 +114,31 @@ class FollowSession {
 
   /// Bumped when they started somewhere else (the screen goes there).
   final jumps = ValueNotifier<int>(0);
+
+  /// Strict ([strict]): where they're reciting on, past the āyah they're
+  /// on — not gone to; [goElsewhere] goes. Null: nothing to say.
+  final elsewhere = ValueNotifier<int?>(null);
+
+  /// Strict following: once placed, only the āyah they're on is listened
+  /// for, to its end; a slip on to another doesn't move it (revealing what
+  /// was skipped), it's said in [elsewhere]. Set before [start] (and kept).
+  bool get strict => _strict;
+  bool _strict = false;
+  set strict(bool on) {
+    _strict = on;
+    if (!on) elsewhere.value = null;
+    _engine?.setStrict(on);
+  }
+
+  /// Goes where [elsewhere] says they're reciting.
+  void goElsewhere() {
+    final w = elsewhere.value, e = _engine;
+    elsewhere.value = null;
+    if (w == null || e == null) return;
+    word.value = w;
+    jumps.value++;
+    e.setPosition(w + 1);
+  }
 
   /// The last transcript and how long it took, for "Show what's heard".
   final heard = ValueNotifier<FollowHeard?>(null);
@@ -255,6 +283,7 @@ class FollowSession {
       _levelSub = e.levels.listen(_onLevel);
       word.value = from - 1;
       if (_view.isNotEmpty) e.setView(_view);
+      e.setStrict(_strict);
       if (!await e.start(from)) {
         failure = 'mic';
         await _teardown(FollowStatus.failed);
@@ -280,6 +309,8 @@ class FollowSession {
       return 'follow: $kind $su:$ay:${ws.word0Of[w] + 1}';
     });
     switch (kind) {
+      case 'elsewhere':
+        elsewhere.value = w;
       case 'lost':
         // Said only if nothing's found for a moment: a long pause is not lost.
         _searching ??= Timer(const Duration(milliseconds: 1500), () {
@@ -289,6 +320,7 @@ class FollowSession {
         _searching?.cancel();
         _searching = null;
         if (status.value == FollowStatus.searching) status.value = FollowStatus.listening;
+        elsewhere.value = null;
         word.value = w;
         if (kind == 'jump') jumps.value++;
     }
@@ -300,6 +332,7 @@ class FollowSession {
     final w = words, e = _engine;
     if (w == null || e == null) return;
     final i = w.indexOf(g, word0);
+    elsewhere.value = null;
     word.value = i - 1;
     e.setPosition(i);
   }
@@ -389,6 +422,7 @@ class FollowSession {
     _engine = null;
     status.value = to;
     word.value = -1;
+    elsewhere.value = null;
     heard.value = null;
     _view = const [];
     await e?.dispose();
@@ -562,6 +596,9 @@ class SherpaFollowEngine implements FollowEngine {
 
   @override
   void setPosition(int word) => _to.send(FollowSetPosition(word));
+
+  @override
+  void setStrict(bool on) => _to.send(FollowSetStrict(on));
 
   @override
   void setView(List<(int, int)> ranges) => _to.send(FollowSetView(Int32List.fromList([

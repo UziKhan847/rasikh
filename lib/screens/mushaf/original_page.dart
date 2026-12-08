@@ -291,7 +291,34 @@ class RenderOriginalPage extends RenderBox implements MouseTrackerAnnotation {
         ..[i * 4 + 2] = d.sharedX[i]
         ..[i * 4 + 3] = d.sharedY[i] + _lineShift(d.sharedRow[i]);
     }
+    // A set with shapes in their own colours: those apart (drawn first).
+    _inColour = [for (var i = 0; i < m; i++) if (d.sharedInColour[i] != 0) i];
+    if (_inColour.isEmpty) {
+      _tinted = null;
+      return;
+    }
+    _tinted = [for (var i = 0; i < m; i++) if (d.sharedInColour[i] == 0) i];
+    Float32List pick(Float32List from, List<int> idx) {
+      final out = Float32List(idx.length * 4);
+      for (final (k, i) in idx.indexed) {
+        out.setRange(k * 4, k * 4 + 4, from, i * 4);
+      }
+      return out;
+    }
+    _colourXforms = pick(b, _inColour);
+    _colourRects = pick(d.sharedRects, _inColour);
+    _tintedXforms = pick(b, _tinted!);
+    _tintedRects = pick(d.sharedRects, _tinted!);
   }
+
+  /// The print's own black, for what sits on its coloured shapes.
+  static const _printedInk = 0xFF141414;
+
+  /// The shared shapes in their own colours, and the rest (null: none apart).
+  List<int> _inColour = const [];
+  List<int>? _tinted;
+  Float32List? _colourXforms, _colourRects, _tintedXforms, _tintedRects;
+  Int32List? _colourColors, _tintedColors;
 
   // ── where things are ──
 
@@ -382,10 +409,22 @@ class RenderOriginalPage extends RenderBox implements MouseTrackerAnnotation {
     // With colours on, the header and the āyah circles are as printed:
     // black.
     final art = d.coloured && _spec.tajwid != null ? ink : ornament;
-    _sharedColors = Int32List.fromList([
+    final shared = _sharedColors = Int32List.fromList([
       for (var i = 0; i < d.sharedToken.length; i++)
         _colourOf(d.sharedToken[i], d.sharedOrnament[i] != 0 ? art : ink),
     ]);
+    final tinted = _tinted;
+    if (tinted != null) {
+      // As they are (white, multiplied), or gone with their hidden word.
+      _colourColors = Int32List.fromList([
+        for (final i in _inColour) shared[i] == 0 ? 0 : 0xFFFFFFFF,
+      ]);
+      // The digits on them as printed too: black, on any paper (the
+      // paper's ink, light on a dark one, would vanish on the markers).
+      _tintedColors = Int32List.fromList([
+        for (final i in tinted) shared[i] == ink.toSigned(32) ? _printedInk : shared[i],
+      ]);
+    }
   }
 
   @override
@@ -434,11 +473,23 @@ class RenderOriginalPage extends RenderBox implements MouseTrackerAnnotation {
       final atlas = s.atlas, n = s.page;
       SchedulerBinding.instance.addPostFrameCallback((_) => atlas.window.ask(n));
     }
+    final colour = s.atlas.sharedColour;
+    if (_tinted != null && colour != null) {
+      // In their own colours, under the words (the name on its banner).
+      canvas.drawRawAtlas(
+          colour, _colourXforms!, _colourRects!, _colourColors, BlendMode.modulate, null, paint);
+    }
     if (page != null) {
       canvas.drawRawAtlas(page, _xforms!, d.pageRects, _pageColors, OriginalAtlas.atlasBlend, null, paint);
     }
     if (shared != null) {
-      canvas.drawRawAtlas(shared, _sharedXforms!, d.sharedRects, _sharedColors, OriginalAtlas.atlasBlend, null, paint);
+      // (The digits over their markers.)
+      if (_tinted != null) {
+        canvas.drawRawAtlas(
+            shared, _tintedXforms!, _tintedRects!, _tintedColors, OriginalAtlas.atlasBlend, null, paint);
+      } else {
+        canvas.drawRawAtlas(shared, _sharedXforms!, d.sharedRects, _sharedColors, OriginalAtlas.atlasBlend, null, paint);
+      }
     }
     canvas.restore();
 
