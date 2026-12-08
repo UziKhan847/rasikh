@@ -11,13 +11,19 @@
     python3 tool/gen_print_layout.py old
     python3 tool/gen_print_layout.py new
 
-Old Madani needs assets/quran/old_madani/high/ and
-docs/old_madani_svgs_with_fixed_ids.zip (docs/<page>.svg, a corrected page
-over the zip's: 158, where 7:58 had lost its لَا; 404, where a waqf of 29:66
-was labelled 29:65; 447 and 464, a waqf put in its place and given its āyah,
-37:31 and 39:51 — such a renamed sign's key is changed in the manifests with
-tool/fix_waqf_key.py first). New Madani (QPC V2) needs assets/quran/new_madani/high/
-and docs/new_madani/new_madani_vector.zip.
+Old Madani (Madani 1405: the original pages with tajweed colours) needs
+assets/quran/old_madani/high/ and docs/tajwid_files_1405.zip (its
+tajweed_1405_604_svgs.zip: pages/<page>.svg, with every fix made so far —
+158's لَا, the waqf marks of 404, 447 and 464, and the rest; the
+docs/<page>.svg fixes of the earlier set are in it, so they aren't read).
+New Madani
+(QPC V2) needs assets/quran/new_madani/high/ and
+docs/new_madani/new_madani_vector.zip.
+
+A tajweed page draws an element as its black part (`ID`) and its colour
+parts (`ID~rule`; in the manifest, records with the same id and a layer):
+here they're one element, its box all its parts. A word can be all colour
+(صِرَٰطَ on page 1).
 Stops if a word is missing, lines run out of reading order, or the SVG and
 the manifest disagree.
 
@@ -25,6 +31,7 @@ SVG ids: s surah · v verse · w word · E āyah end · qf waqf · rH…P rubʿ-
 point (۞) · d…P / d…LN sajdah point and line · BR border · NM name · BM basmala;
 rH and j name the word's rubʿ and juzʼ.
 """
+import io
 import json
 import os
 import re
@@ -39,8 +46,8 @@ from collections import defaultdict
 # of first-to-last frame ÷ lines between).
 EDITIONS = {
     'old': dict(id='oldmadani', root='assets/quran/old_madani',
-                svgs='docs/old_madani_svgs_with_fixed_ids.zip',
-                prefix='old_madani_svgs_with_fixed_ids/', fixed='docs',
+                svgs='docs/tajwid_files_1405.zip', inner='tajweed_1405_604_svgs.zip',
+                prefix='pages/', fixed=None,
                 layout='assets/quran/mushaf_o_layout.json', px=16, pitch=212.08),
     'new': dict(id='newmadani', root='assets/quran/new_madani',
                 svgs='docs/new_madani/new_madani_vector.zip',
@@ -84,7 +91,8 @@ def read_manifest(path):
     pages = {}
     for i in range(pc):
         fr, rcn, num, _, _, pw, ph, fi, icn, _ = struct.unpack('<IHHHHHHIHH', d[pt + i * pe:pt + (i + 1) * pe])
-        recs = [struct.unpack('<IHHHHHH', d[rs + (fr + k) * rec:rs + (fr + k + 1) * rec]) for k in range(rcn)]
+        # (v3 records have a layer after these 16 bytes.)
+        recs = [struct.unpack('<IHHHHHH', d[rs + (fr + k) * rec:rs + (fr + k) * rec + 16]) for k in range(rcn)]
         insts = [struct.unpack('<IHHhh', d[ins + (fi + k) * inst:ins + (fi + k + 1) * inst]) for k in range(icn)]
         pages[num] = (pw, ph, recs, insts)
     return shared, pages
@@ -102,7 +110,9 @@ def svg_order(z, page):
     """The page's elements in reading order: (surah, verse, type, index)."""
     s = svg_text(z, page)
     out = []
-    for i in re.findall(r'<path[^>]*?\bid="([^"]+)"', s):
+    # Each element once, where its first part is (black or colour).
+    ids = dict.fromkeys(i.split('~')[0] for i in re.findall(r'<path[^>]*?\bid="([^"]+)"', s))
+    for i in ids:
         m = re.match(r's(\d+)(?:v(\d+))?(.*)$', i)
         su, ve, rest = int(m[1]), int(m[2] or 0), m[3]
         if rest.startswith('BR'):
@@ -149,12 +159,20 @@ def main():
     shared, pages = read_manifest(HIGH)
     frame = next(s for s in shared if s[4] == KIND_FRAME)
     z = zipfile.ZipFile(SVGS)
+    if ED.get('inner'):
+        z = zipfile.ZipFile(io.BytesIO(z.read(ED['inner'])))
     # How many waqf signs the print has in each āyah.
+    # (Their numbers, in order: with some left out, as the "laa" marks
+    # of the tajweed print, the n-th isn't always number n.)
     print_waqf = defaultdict(int)
+    waqf_nums = defaultdict(list)
     for p in range(1, len(pages) + 1):
         for su, ve, t, i in svg_order(z, p):
             if t == WAQF:
                 print_waqf[(su, ve)] += 1
+                waqf_nums[(su, ve)].append(i)
+    for v in waqf_nums.values():
+        v.sort()
 
     def words_of(su, ve, idx):
         return WORD_MAP[(su, ve)][idx - 1] if (su, ve) in WORD_MAP else [idx - 1, idx - 1]
@@ -166,21 +184,28 @@ def main():
     for p in range(1, len(pages) + 1):
         pw, ph, recs, insts = pages[p]
         sprites = {}
+
+        def add(key, box):
+            old = sprites.get(key)
+            if old is None:
+                sprites[key] = box
+                return
+            x0, y0 = min(old[0], box[0]), min(old[1], box[1])
+            x1 = max(old[0] + old[2], box[0] + box[2])
+            y1 = max(old[1] + old[3], box[1] + box[3])
+            sprites[key] = (x0, y0, x1 - x0, y1 - y0)
+
         for r in recs:
-            sprites[unpack(r[0])] = (r[1], r[2], r[3], r[4])
+            # An element all in colour can come with an empty black part,
+            # 1 x 1 at the page's corner: not where it is.
+            if r[1] == 0 and r[2] == 0 and r[3] <= 1 and r[4] <= 1:
+                continue
+            add(unpack(r[0]), (r[1], r[2], r[3], r[4]))
         for i in insts:
             s = shared[i[1]]
             k = i[2] / 32768
             key = unpack(i[0])
-            box = (i[3] / 4, i[4] / 4, s[2] * k, s[3] * k)
-            old = sprites.get(key)
-            if old is None:
-                sprites[key] = box
-            else:  # a marker: its frame and digits
-                x0, y0 = min(old[0], box[0]), min(old[1], box[1])
-                x1 = max(old[0] + old[2], box[0] + box[2])
-                y1 = max(old[1] + old[3], box[1] + box[3])
-                sprites[key] = (x0, y0, x1 - x0, y1 - y0)
+            add(key, (i[3] / 4, i[4] / 4, s[2] * k, s[3] * k))  # a marker: frame and digits
         order = svg_order(z, p)
         seen = set(order)
         if seen != set(sprites):
@@ -275,9 +300,10 @@ def main():
                 by_place = words_of(su, ve, near[3])[0]
                 signed = text_waqf.get((su, ve), [])
                 if len(signed) == print_waqf[(su, ve)]:
-                    attach[pack(*k)] = signed[i - 1]
+                    nth = signed[waqf_nums[(su, ve)].index(i)]
+                    attach[pack(*k)] = nth
                     checked += 1
-                    agreed += by_place == signed[i - 1]
+                    agreed += by_place == nth
                 else:
                     attach[pack(*k)] = by_place
                     by_geometry += 1

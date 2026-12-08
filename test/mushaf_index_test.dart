@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -80,7 +81,7 @@ void main() {
 
   Future<void> pumpIndex(WidgetTester tester, AppSettings s, MarksStore m,
       String script,
-      {ValueChanged<int>? onPage, ValueChanged<WordRef>? onWord}) async {
+      {ValueChanged<int>? onPage, ValueChanged<WordRef>? onWord, ValueListenable<String>? voice}) async {
     tester.view.physicalSize = const Size(420, 900);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -99,6 +100,7 @@ void main() {
               initial: Division.juz,
               onPage: onPage ?? (_) {},
               onWord: onWord ?? (_) {},
+              voiceQuery: voice,
             ),
           ),
         ),
@@ -107,6 +109,19 @@ void main() {
     await tester.runAsync(() => Future<void>.delayed(Duration.zero));
     await tester.pump();
   }
+
+  testWidgets('words said for voice search: in the field, searched', (tester) async {
+    final (s, m, _) = await _boot();
+    final said = ValueNotifier('');
+    await pumpIndex(tester, s, m, 'uthmani', voice: said);
+    said.value = 'الصلوة';
+    await tester.pump();
+    final field = tester.widget<TextField>(find.byType(TextField).first);
+    expect(field.controller!.text, 'الصلوة');
+    expect(find.textContaining('āyāt'), findsWidgets);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 1));
+  });
 
   testWidgets('tabs, count pills, and where a tap goes', (tester) async {
     final (s, m, _) = await _boot();

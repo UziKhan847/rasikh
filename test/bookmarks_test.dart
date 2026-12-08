@@ -11,10 +11,14 @@ import 'package:rasikh/core/l10n.dart';
 import 'package:rasikh/core/marks/marks_persistence.dart';
 import 'package:rasikh/core/marks/marks_store.dart';
 import 'package:rasikh/core/profiles.dart';
+import 'package:rasikh/core/sync/lww_map.dart';
+import 'package:rasikh/core/sync/sync_backend.dart';
+import 'package:rasikh/core/sync/sync_engine.dart';
 import 'package:rasikh/core/settings.dart';
 import 'package:rasikh/data/mushaf.dart';
 import 'package:rasikh/data/quran.dart';
 import 'package:rasikh/screens/mushaf/mushaf_index_sheet.dart';
+import 'package:rasikh/screens/mushaf/tool_circles.dart' show ToolCircles;
 import 'package:rasikh/screens/mushaf_screen.dart';
 import 'package:rasikh/screens/reader/reader_host.dart' show ReaderViewSwitch;
 
@@ -62,6 +66,77 @@ void main() {
       expect((b.surah, b.ayah), MushafRepo.firstVerseOfPage('uthmani', 42));
       again.togglePageBookmark('uthmani', 42);
       expect(again.isPageBookmarked('uthmani', 42), isFalse);
+    });
+
+    test('each mark book its own: the open book\'s show; kept per book', () async {
+      SharedPreferences.setMockInitialValues({});
+      var book = 'a';
+      final p = ProgressStore()..currentBook = () => book;
+      await p.load();
+      p.toggleBookmark(2, 255);
+      p.toggleSurahBookmark(18);
+      book = 'b';
+      p.bookChanged();
+      expect(p.bookmarkItems, isEmpty, reason: 'book b has none');
+      expect(p.isBookmarked(2, 255), isFalse);
+      p.toggleBookmark(36, 1);
+      book = 'a';
+      p.bookChanged();
+      expect(p.isBookmarked(2, 255), isTrue);
+      expect(p.isSurahBookmarked(18), isTrue);
+      expect(p.isBookmarked(36, 1), isFalse);
+      await Future<void>.delayed(Duration.zero);
+
+      final again = ProgressStore()..currentBook = () => 'b';
+      await again.load();
+      expect(again.bookmarks, [(36, 1)]);
+      expect(again.bookmarksOfBook('a').length, 2);
+    });
+
+    test('the ones from before books: into the book open when there is one', () async {
+      // Made with no book (saved as the app before books' bookmarks did).
+      SharedPreferences.setMockInitialValues({});
+      final before = ProgressStore();
+      await before.load();
+      before.toggleSurahBookmark(18);
+      before.toggleBookmark(2, 255);
+      await Future<void>.delayed(Duration.zero);
+      String? book;
+      final p = ProgressStore()..currentBook = () => book;
+      await p.load();
+      // No book yet (the marks not loaded, or none made): still shown.
+      expect(p.bookmarks, [(2, 255)]);
+      book = 'first';
+      p.bookChanged();
+      expect(p.bookmarksOfBook('first').length, 2);
+      expect(p.bookmarksOfBook(''), isEmpty);
+      book = 'other';
+      p.bookChanged();
+      expect(p.bookmarkItems, isEmpty, reason: 'only into the one that was open');
+      // To the account's other devices: gone from no book, in the first.
+      final state = p.bookmarkState.items;
+      expect(state['0:2:255']!.$1, isNull);
+      expect(state['first/0:2:255']!.$1, isTrue);
+    });
+
+    test('synced: each book\'s to its book; an older device\'s (no book) to the open one', () async {
+      SharedPreferences.setMockInitialValues({});
+      var book = 'a';
+      final phone = ProgressStore()..currentBook = () => book;
+      await phone.load();
+      phone.toggleBookmark(1, 1);
+      final desk = ProgressStore()..currentBook = () => 'b';
+      await desk.load();
+      desk.mergeBookmarks(phone.bookmarkState);
+      expect(desk.bookmarkItems, isEmpty);
+      expect(desk.bookmarksOfBook('a').single, const Bookmark(BookmarkKind.verse, 1, 1));
+      // One from an app before books' bookmarks: the open book's.
+      desk.mergeBookmarks(LwwMap({'0:3:7': (true, DateTime.now().millisecondsSinceEpoch)}));
+      expect(desk.bookmarks, [(3, 7)]);
+      // Taken off in a book on one device: off on the other.
+      phone.toggleBookmark(1, 1);
+      desk.mergeBookmarks(phone.bookmarkState);
+      expect(desk.bookmarksOfBook('a'), isEmpty);
     });
 
     test('bookmarks saved before pages could be still load', () async {
@@ -113,10 +188,12 @@ void main() {
     final profiles =
         ProfileStore(persistenceFor: (d) => disks.putIfAbsent(d, MemoryMarksPersistence.new));
     await profiles.load(s);
-    await profiles.add('Zayd');
+    await profiles.addAccount('zaydid', name: 'Zayd', username: 'zayd');
     final m = MarksStore(persistence: MemoryMarksPersistence(), saveDelay: Duration.zero);
     await m.load();
-    await tester.pumpWidget(ProfileScope(
+    final sync = SyncEngine(store: m, backend: const NoServerBackend());
+    addTearDown(sync.dispose);
+    await tester.pumpWidget(SyncScope(engine: sync, child: ProfileScope(
       profiles: profiles,
       child: MarksScope(
         store: m,
@@ -136,7 +213,7 @@ void main() {
           ),
         ),
       ),
-    ));
+    )));
     await settle(tester);
     return (s, p, profiles, m);
   }
@@ -163,6 +240,56 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('page-bookmark-50')).first);
     await tester.pump();
     expect(p.isPageBookmarked('uthmani', 50), isTrue);
+    await tester.pump(const Duration(seconds: 5));
+    await m.flush();
+  });
+
+  testWidgets('switching books: to where that book was last open; the setting off, it stays',
+      (tester) async {
+    final (s, p, _, m) = await pump(tester);
+    int g(int page) {
+      final (su, a) = MushafRepo.firstVerseOfPage('uthmani', page);
+      return MushafRepo.globalAyahOf(su, a);
+    }
+
+    final a = m.createBook('A');
+    await settle(tester);
+    expect(p.lastMushafPage, 50, reason: 'a first book: nowhere to go');
+    p.setBookPlace(a.id, g(80));
+    final b = m.createBook('B');
+    await settle(tester);
+    expect(p.lastMushafPage, 50, reason: 'B has no page yet');
+    p.setBookPlace(b.id, g(120));
+
+    m.setActiveBook(a.id);
+    await settle(tester);
+    await tester.pumpAndSettle(const Duration(milliseconds: 100));
+    expect(p.lastMushafPage, 80);
+    m.setActiveBook(b.id);
+    await settle(tester);
+    await tester.pumpAndSettle(const Duration(milliseconds: 100));
+    expect(p.lastMushafPage, 120);
+    expect(p.placeOfBook(b.id), g(120));
+
+    s.update(() => s.bookOpensAtItsPage = false);
+    m.setActiveBook(a.id);
+    await settle(tester);
+    await tester.pumpAndSettle(const Duration(milliseconds: 100));
+    expect(p.lastMushafPage, 120, reason: 'the page stays');
+    await tester.pump(const Duration(seconds: 5));
+    await m.flush();
+  });
+
+  testWidgets('the keyboard comes up over the page: nothing on it moves or shrinks',
+      (tester) async {
+    final (_, _, _, m) = await pump(tester);
+    final dock = tester.getRect(find.byType(ToolCircles).first);
+    final mark = tester.getRect(find.byKey(const ValueKey('page-bookmark-50')).first);
+    tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+    await tester.pump();
+    expect(tester.getRect(find.byType(ToolCircles).first), dock, reason: 'the dock stays down');
+    expect(tester.getRect(find.byKey(const ValueKey('page-bookmark-50')).first), mark);
+    tester.view.resetViewInsets();
     await tester.pump(const Duration(seconds: 5));
     await m.flush();
   });
@@ -208,7 +335,12 @@ void main() {
     final before = profiles.active.id;
     await tester.tap(find.byKey(chip));
     await tester.pumpAndSettle();
-    expect(find.text('Manage profiles…'), findsOneWidget);
+    // No account: create one or sign in; the one here already, below.
+    expect(find.text('Create account'), findsOneWidget);
+    // The books too, one tap from another.
+    expect(find.text('New book'), findsOneWidget);
+    expect(find.text('All books…'), findsOneWidget);
+    expect(find.text('Sign in'), findsOneWidget);
     await tester.tap(find.text('Zayd'));
     await tester.pumpAndSettle();
     await settle(tester);

@@ -445,9 +445,16 @@ class AtlasGeometry {
   final Float32List left, right;
 
   /// Per sheet: transforms, source rects, and each sprite's token and glyph
-  /// (within its word: tajwīd colours it).
+  /// (within its word: tajwīd colours it). On a narrowed line these are in
+  /// the line's own (unsqueezed) units, drawn squeezed by [squeeze]; the
+  /// last [fullBatches] of them are already in squeezed units, drawn at
+  /// their own width (āyah frames, glyphs narrowed in their own sprite).
   final List<(int sheet, Float32List xforms, Float32List rects, Int32List token, Int32List glyph)>
       batches;
+  final int fullBatches;
+
+  /// The factor a narrowed line is drawn across at (1: as laid out).
+  final double squeeze;
 
   /// The traced āyah circles (their own sprite) and the discs filling their
   /// holes, each with its token.
@@ -455,7 +462,8 @@ class AtlasGeometry {
   final List<(Offset, double, int)> discs;
 
   const AtlasGeometry(this.tier, this.width, this.gapExtra, this.left,
-      this.right, this.batches, this.circles, this.discs);
+      this.right, this.batches, this.circles, this.discs,
+      {this.fullBatches = 0, this.squeeze = 1});
 }
 
 /// Lines' geometry, most recently used last: a page swiped back, a resized
@@ -481,12 +489,16 @@ AtlasGeometry _geometryOf(MushafLineSpec s, MushafAtlas atlas, int tier) {
     if (i < n - 1) natural += gapAfter(t0 + i);
   }
   final k = s.fontSize / atlas.upem;
+  // A narrowed line (format 4): laid out at full width, drawn squeezed —
+  // only the muṣḥaf's own line, never words re-wrapped onto a card's.
+  final narrowed = atlas.squeeze[t0];
+  final sq = narrowed == null || s.rewrap || narrowed.$1 != n ? 1.0 : narrowed.$2;
   final spaces = n - 1;
   final justified = s.justify &&
-      natural * k >= s.targetW * (atlas.justified ? 0.97 : 0.45) &&
+      natural * sq * k >= s.targetW * (atlas.justified ? 0.97 : 0.45) &&
       spaces > 0;
   // The measure in font units (to the unit: a pixel's fraction).
-  final measure = justified ? (s.targetW / k).round() : -1;
+  final measure = justified ? (s.targetW / k / sq).round() : -1;
   final key = '${identityHashCode(atlas)}|$t0|$n|$tier|${s.rewrap}|$measure|'
       '${s.ornament == null ? '' : '${s.markerArt}/${s.markerScale}/${s.markerDy}'}';
   final hit = _geometry.remove(key);
@@ -502,21 +514,25 @@ AtlasGeometry _geometryOf(MushafLineSpec s, MushafAtlas atlas, int tier) {
   int circleOf(int i) => ornament != null && l.words[i].isMarker
       ? wordStart[tokenWord[t0 + i]]
       : -1;
-  final perSheet = List<int>.filled(t.sheetCount, 0);
+  // Batches 0…sheets-1 squeeze with the line; sheets…2·sheets-1 (only on a
+  // narrowed line) are its full-width glyphs.
+  final sheets = t.sheetCount;
+  bool full(int g) => sq != 1 && glyphId[g] & MushafAtlas.fullWidth != 0;
+  final perSheet = List<int>.filled(sheets * 2, 0);
   for (var i = 0; i < n; i++) {
     final w = tokenWord[t0 + i];
     final circle = circleOf(i);
     for (var g = wordStart[w]; g < wordStart[w + 1]; g++) {
       if (g == circle) continue;
-      final sh = sheetOf[glyphId[g]];
-      if (sh != 255) perSheet[sh]++;
+      final sh = sheetOf[glyphId[g] & MushafAtlas.glyphMask];
+      if (sh != 255) perSheet[sh + (full(g) ? sheets : 0)]++;
     }
   }
   final xforms = [for (final c in perSheet) Float32List(c * 4)];
   final rects = [for (final c in perSheet) Float32List(c * 4)];
   final tokens = [for (final c in perSheet) Int32List(c)];
   final glyphs = [for (final c in perSheet) Int32List(c)];
-  final fill = List<int>.filled(t.sheetCount, 0);
+  final fill = List<int>.filled(sheets * 2, 0);
   // A sheet's pixels in font units.
   final scale = atlas.upem / t.em;
   final gx = atlas.glyphX, gy = atlas.glyphY;
@@ -531,18 +547,19 @@ AtlasGeometry _geometryOf(MushafLineSpec s, MushafAtlas atlas, int tier) {
     final tok = t0 + i;
     final w = tokenWord[tok];
     final left = x - wordAdvance[w];
-    lefts[i] = left;
-    rights[i] = x;
+    // Boxes as drawn: squeezed with the line.
+    lefts[i] = left * sq;
+    rights[i] = x * sq;
     final g0 = wordStart[w], g1 = wordStart[w + 1];
     final circle = circleOf(i);
     if (circle >= 0) {
       // The traced circle, its ring over the font circle's (the number
-      // sits in both alike).
-      final a = glyphId[circle];
+      // sits in both alike) — at its own width, where the line puts it.
+      final a = glyphId[circle] & MushafAtlas.glyphMask;
       final img = circleImg ??= cc.sprite(
           (shh[a] * s.markerScale / cc.ringDiameter).round().clamp(4, 1024));
       final dh = (img.height - 2) * scale, dw = (img.width - 2) * scale;
-      final cx = left + gx[circle] + bl[a] * scale + sw[a] * scale / 2;
+      final cx = (left + gx[circle]) * sq + bl[a] * scale + sw[a] * scale / 2;
       final cy = -gy[circle] - bt[a] * scale + shh[a] * scale / 2;
       final x0 = cx - dw * cc.holeCentre.dx,
           y0 = cy - dh * (cc.ringCentreY - s.markerDy);
@@ -557,14 +574,16 @@ AtlasGeometry _geometryOf(MushafLineSpec s, MushafAtlas atlas, int tier) {
     }
     for (var g = g0; g < g1; g++) {
       if (g == circle) continue;
-      final a = glyphId[g];
-      final sheet = sheetOf[a];
-      if (sheet == 255) continue;
+      final a = glyphId[g] & MushafAtlas.glyphMask;
+      if (sheetOf[a] == 255) continue;
+      final fw = full(g);
+      final sheet = sheetOf[a] + (fw ? sheets : 0);
       final f = fill[sheet]++;
       final xf = xforms[sheet], rc = rects[sheet];
       xf[f * 4] = scale;
       xf[f * 4 + 1] = 0;
-      xf[f * 4 + 2] = left + gx[g] + bl[a] * scale;
+      // A full-width glyph: its origin where the squeezed line puts it.
+      xf[f * 4 + 2] = fw ? (left + gx[g]) * sq + bl[a] * scale : left + gx[g] + bl[a] * scale;
       xf[f * 4 + 3] = -gy[g] - bt[a] * scale;
       final ax = sx[a].toDouble(), ay = sy[a].toDouble();
       rc[f * 4] = ax;
@@ -576,16 +595,21 @@ AtlasGeometry _geometryOf(MushafLineSpec s, MushafAtlas atlas, int tier) {
     }
     x = left - (i < n - 1 ? gapAfter(tok) + gapExtra : 0);
   }
+  final squeezedBatches = [
+    for (var sh = 0; sh < sheets; sh++)
+      if (perSheet[sh] > 0) (sh, xforms[sh], rects[sh], tokens[sh], glyphs[sh]),
+  ];
+  final fullWidthBatches = [
+    for (var sh = sheets; sh < sheets * 2; sh++)
+      if (perSheet[sh] > 0) (sh - sheets, xforms[sh], rects[sh], tokens[sh], glyphs[sh]),
+  ];
   final geo = AtlasGeometry(
     tier,
-    width,
+    width * sq,
     gapExtra,
     lefts,
     rights,
-    [
-      for (var sh = 0; sh < perSheet.length; sh++)
-        if (perSheet[sh] > 0) (sh, xforms[sh], rects[sh], tokens[sh], glyphs[sh]),
-    ],
+    [...squeezedBatches, ...fullWidthBatches],
     circleImg == null
         ? null
         : (
@@ -595,6 +619,8 @@ AtlasGeometry _geometryOf(MushafLineSpec s, MushafAtlas atlas, int tier) {
             Int32List.fromList(circleTok),
           ),
     discs,
+    fullBatches: fullWidthBatches.length,
+    squeeze: sq,
   );
   while (_geometry.length >= _geometryCap) {
     _geometry.remove(_geometry.keys.first);
@@ -768,7 +794,7 @@ AtlasLine buildAtlasLine(MushafLineSpec s, MushafAtlas atlas, int tier) {
     geo.width * k,
     s.slotH,
     baseline,
-    geo.gapExtra * k,
+    geo.gapExtra * geo.squeeze * k,
     boxes,
     marked,
     backgrounds,
@@ -1315,12 +1341,18 @@ class RenderMushafLine extends RenderBox implements MouseTrackerAnnotation {
     final colour = fluencyColor(dark: _spec.ink.computeLuminance() > .5);
     // A pair's second word on this line: one bridge, drawn by the first.
     final endDrawn = <int>{};
+    Rect? box(int i) {
+      final l = laidLine, r = wordRect(i);
+      if (l == null || r == null) return null;
+      return fluencyBox(r.left, r.right, r.top + l.baseline, _spec.fontSize);
+    }
+
     for (var i = 0; i < words.length; i++) {
       final w = words[i];
       if (w.isMarker) continue;
       final v = f[WordRef.fromGlobal(w.ayah, w.wordIdx).key];
       if (v == null) continue;
-      final r = wordRect(i);
+      final r = box(i);
       if (r == null) continue;
       _hadFluency = true;
       Rect? to;
@@ -1330,7 +1362,7 @@ class RenderMushafLine extends RenderBox implements MouseTrackerAnnotation {
           j++;
         }
         if (j < words.length) {
-          to = wordRect(j)?.shift(offset);
+          to = box(j)?.shift(offset);
           if (to != null) endDrawn.add(j);
         }
       }
@@ -1597,10 +1629,18 @@ void paintAtlasLine(Canvas canvas, Offset o, AtlasLine l, MushafAtlas atlas,
   }
   if (images != null) {
     final paint = Paint()..filterQuality = FilterQuality.medium;
+    final squeezed = geo.batches.length - geo.fullBatches;
     for (final (b, (sheet, xf, rects, _, _)) in geo.batches.indexed) {
+      // A narrowed line's glyphs squeezed across; its full-width ones not.
+      final narrow = geo.squeeze != 1 && b < squeezed;
+      if (narrow) {
+        canvas.save();
+        canvas.scale(geo.squeeze, 1);
+      }
       // Each sprite is a white glyph; modulate takes its colour.
       canvas.drawRawAtlas(
           images[sheet], xf, rects, l.colors[b], BlendMode.modulate, null, paint);
+      if (narrow) canvas.restore();
     }
     if (geo.circles case (final img, final xf, final rects, _)) {
       canvas.drawRawAtlas(

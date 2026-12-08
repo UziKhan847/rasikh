@@ -21,8 +21,9 @@ enum MarkType {
   breathStop('breath_stop'),
   breathStart('breath_start'),
 
-  /// Fluency marks as Review shows them (they live in the fluency store, not
-  /// here: never saved as marks).
+  /// Fluency marks: kept in the book with the rest (so they sync and go with
+  /// it), what they're of in the comment; read through the fluency store, and
+  /// never counted or reported as mistakes.
   fluencySlow('fl_slow'),
   fluencyPair('fl_pair'),
   fluencyChunk('fl_chunk');
@@ -143,6 +144,10 @@ class MarkBook extends SyncRecord {
   /// Synced with the server (vs local-only).
   bool synced;
 
+  /// Made by the app for a first mark, not by name: while it's empty it
+  /// isn't worth uploading, and goes once the account has another.
+  bool auto;
+
   MarkBook({
     required this.id,
     required this.name,
@@ -150,6 +155,7 @@ class MarkBook extends SyncRecord {
     this.ownerAccountId,
     this.myRole = BookRole.owner,
     this.synced = false,
+    this.auto = false,
     required super.clientUpdated,
     super.deleted,
     super.serverUpdated,
@@ -167,6 +173,7 @@ class MarkBook extends SyncRecord {
         if (ownerAccountId != null) 'owner': ownerAccountId,
         'role': myRole.code,
         if (synced) 'synced': true,
+        if (auto) 'auto': true,
         ...syncJson(),
       };
 
@@ -177,6 +184,7 @@ class MarkBook extends SyncRecord {
         ownerAccountId: j['owner'] as String?,
         myRole: BookRole.fromCode(j['role'] as String?),
         synced: j['synced'] == true,
+        auto: j['auto'] == true,
         clientUpdated: 0,
       )..readSync(j);
 }

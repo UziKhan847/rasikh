@@ -217,10 +217,10 @@ void main() {
       ),
     ));
     expect(find.byKey(const ValueKey('edition-soon-$kOldMadani')), findsOneWidget);
-    await tester.tap(find.text('Old Madani'));
+    await tester.tap(find.text('Madani 1405'));
     await tester.pumpAndSettle();
     expect(picked, isEmpty);
-    expect(find.text("Old Madani isn't on this device"), findsNothing, reason: 'no dead-end prompt');
+    expect(find.text("1405 isn't on this device"), findsNothing, reason: 'no dead-end prompt');
     debugDefaultTargetPlatformOverride = null;
   });
 }

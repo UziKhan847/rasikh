@@ -334,18 +334,21 @@ class _MemorizeCardsScreenState extends State<MemorizeCardsScreen> {
     if (ok) _setView();
   }
 
-  /// A word heard: shown, with what's before it — but not a jump far on
-  /// (a look-alike misheard): it's told where they are instead.
+  /// A word heard: shown, with what's before it. Found reciting elsewhere
+  /// (far on, or far back): it goes there, everything before the word
+  /// showing and everything after it hidden.
   void _heard() {
     if (!mounted || !_listening) return;
     final place = FollowSession.instance.place;
     if (place == null) return;
     final t = MushafRepo.tokenOf(_script, place.$1, place.$2);
-    // Far on (a look-alike misheard), or far back: it's told where they
-    // are instead.
     if (t > _c.revealedEnd + 30 || t < _c.revealedEnd - 60) {
-      final (g, w) = MushafRepo.tokenAt(_script, _c.nextHiddenWord);
-      FollowSession.instance.setPosition(g, w < 0 ? 0 : w);
+      _revealing = true;
+      try {
+        _c.showThrough(t);
+      } finally {
+        _revealing = false;
+      }
       return;
     }
     if (t < _c.revealedEnd) return;

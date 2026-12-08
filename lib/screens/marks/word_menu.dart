@@ -82,10 +82,17 @@ Future<void> _writeComment(BuildContext context, WordRef ref, MarkingController 
 /// of mark (a tick by what's on it already; choosing that takes it off), its
 /// comments, hearing it, copying it, and the whole sheet. The same things a
 /// hold opens on a touch screen, a click apart.
+///
+/// With [to], the words [ref]…[to] dragged over: a kind marks them all as one
+/// mark, a fluency mark goes on each, a comment is a note over them all, and
+/// copying takes them all (hearing, the bookmark: the first; no sheet).
+/// [onClosed] hears when the menu goes, whatever was chosen.
 Future<void> showWordMenu(
   BuildContext context,
   Offset at, {
   required WordRef ref,
+  WordRef? to,
+  VoidCallback? onClosed,
   required String script,
   String? sessionId,
   required void Function(MarkOp op) onEdit,
@@ -100,7 +107,15 @@ Future<void> showWordMenu(
   final mp = markPaletteFor(p, mono: SettingsScope.of(context).appTheme == 'mono');
   final book = store?.ready == true ? store!.ensureActiveBook(l.mkMe) : null;
   final canMark = book != null && book.myRole.canMark;
-  final on = book == null
+  final span = to != null && to.key != ref.key;
+  // The words dragged over, in reading order.
+  final words = !span
+      ? [ref]
+      : (Mark(id: '', bookId: '', ref: ref, to: to, type: MarkType.mistake,
+                  authorId: '', createdAt: 0, clientUpdated: 0)
+              .spanWords(MarksStore.ayahWords) ??
+          [ref, to]);
+  final on = book == null || span
       ? const <MarkType>{}
       : {for (final m in store!.marksAt(book.id, ref)) if (!store.isFixed(m)) m.type};
   final overlay = Overlay.of(context).context.findRenderObject()! as RenderBox;
@@ -151,10 +166,10 @@ Future<void> showWordMenu(
           (FluencyKind.chunk, l.flChunk, AppIcons.shapeStack),
         ])
           row('fl:${k.name}', icon(i), label,
-              trail: fluency.markAt(k, ref) != null
+              trail: !span && fluency.markAt(k, ref) != null
                   ? Icon(AppIcons.check, size: 15, color: p.ink2)
                   : null),
-        if (flKind == FluencyKind.chunk) row('split', icon(AppIcons.tune), l.wmSplit),
+        if (!span && flKind == FluencyKind.chunk) row('split', icon(AppIcons.tune), l.wmSplit),
         const PopupMenuDivider(height: 8),
       ],
       row('comment', icon(AppIcons.comment), l.mkComment),
@@ -165,11 +180,69 @@ Future<void> showWordMenu(
             Icon(saved ? AppIcons.bookmarkFilled : AppIcons.bookmark, size: 17, color: p.ink2),
             saved ? l.removeBookmark : l.bmAyah),
       row('copy', icon(Icons.content_copy), l.wmCopy),
-      const PopupMenuDivider(height: 8),
-      row('more', icon(AppIcons.more), l.wmMore),
+      if (!span) ...[
+        const PopupMenuDivider(height: 8),
+        row('more', icon(AppIcons.more), l.wmMore),
+      ],
     ],
   );
+  onClosed?.call();
   if (picked == null || !context.mounted) return;
+  if (span && book != null) {
+    final first = words.first, last = words.last;
+    if (picked.startsWith('type:') || picked == 'mutashabih' || picked == 'comment') {
+      final type = picked == 'mutashabih'
+          ? MarkType.mutashabih
+          : picked == 'comment'
+              ? MarkType.note
+              : MarkType.fromCode(picked.substring(5));
+      var text = '';
+      if (type == MarkType.note) {
+        final t = await askText(context,
+            title: picked == 'comment' ? l.mkComment : l.mkNote,
+            comment: true,
+            word: first,
+            markType: type);
+        if (t == null || t.trim().isEmpty || !context.mounted) return;
+        text = t.trim();
+      }
+      final op = store!.addMark(book.id, first, type, sessionId: sessionId, to: last, comment: text);
+      onEdit(op);
+      if (type == MarkType.mutashabih) {
+        final id = op.changes.single.$2;
+        HomeLink.link(context, store.marksOf(book.id).firstWhere((m) => m.id == id));
+      }
+      return;
+    }
+    if (picked.startsWith('fl:') && fluency != null) {
+      // Each word of them, as if marked one by one: one undo for all.
+      final before = {for (final w in words) w.key: fluency.snapshotAt(w)};
+      for (final w in words) {
+        final form = formOf(script, w);
+        switch (picked.substring(3)) {
+          case 'word':
+            fluency.toggleSlow(w, form);
+          case 'pair':
+            if (w.key != last.key) togglePairAt(fluency, script, w);
+          case 'chunk':
+            var (pre, suf) = suggestSplit(form);
+            if (pre == 0 && suf == 0) pre = 1;
+            fluency.setChunk(w, form, pre, suf);
+        }
+      }
+      for (final w in words) {
+        onFluency?.call(FluencyStep(fluency, before[w.key]!));
+      }
+      return;
+    }
+    if (picked == 'copy') {
+      final text = [for (final w in words) MushafRepo.wordText(script, w.globalAyah, w.word0)]
+          .join(' ');
+      await Clipboard.setData(ClipboardData(text: text));
+      if (context.mounted) showQToast(context, l.wmCopied);
+      return;
+    }
+  }
   switch (picked) {
     case 'comment':
       onComment();

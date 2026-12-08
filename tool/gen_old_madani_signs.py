@@ -1,10 +1,11 @@
-"""Adds the clean signs to Old Madani's shared atlases, below what's there
-(those pixels stay as they are: the sheet is written losslessly), and writes
-where they are:
+"""Adds the classic āyah circle to Madani 1405's shared atlases, below what's
+there (those pixels stay as they are: the sheet is written losslessly), and
+writes where it is:
 
   docs/verse_circle_2.svg          the classic āyah circle
-  docs/hizb_rub_hizb_marker.svg    ۞, in place of each page's own
-  docs/sajdah_tilawah_makrer.svg   the sajdah sign, in place of each page's own
+
+(The ۞ and the sajdah sign are the set's own shared shapes now, kinds 5 and
+6: nothing to add for them. SIGNS below can still add others.)
 
   assets/quran/old_madani/{high,low}/shared.webp
   assets/quran/old_madani/signs.json
@@ -14,9 +15,9 @@ where they are:
 Needs skia-python, pillow, numpy and cwebp. Safe to run again: the manifests
 say how tall the sheets were before this. The circle is sized so its opening
 is as wide as the current frame's, and placed on where the digits really are
-inside the frame (measured over every marker), so they sit centred in it. The
-two signs are as tall as the print's (the median over all their places); the
-app centres them on where the print's stood.
+inside the frame (measured over every marker), so they sit centred in it. A
+sign in SIGNS is as tall as the print's (the median over all its places); the
+app centres it on where the print's stood.
 """
 import json
 import os
@@ -31,8 +32,7 @@ from PIL import Image
 
 ROOT = 'assets/quran/old_madani'
 SVG = 'docs/verse_circle_2.svg'
-SIGNS = {'sajdah': ('docs/sajdah_tilawah_makrer.svg', 3),
-         'hizb': ('docs/hizb_rub_hizb_marker.svg', 5)}
+SIGNS = {}
 KIND_FRAME = 3
 GAP = 2
 

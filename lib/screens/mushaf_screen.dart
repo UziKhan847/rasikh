@@ -30,6 +30,7 @@ import 'marks/word_menu.dart';
 import 'mushaf/trackpad_pager.dart';
 import 'mushaf/mushaf_index_sheet.dart';
 import 'mushaf/pack_sheet.dart';
+import '../core/packs/pack_updates.dart';
 import 'quran_screen.dart';
 import '../core/memorize.dart';
 import '../core/mushaf_edition.dart' show mushafEditionName;
@@ -72,12 +73,13 @@ import 'mushaf/mushaf_zoom.dart';
 import 'reader/reader_host.dart';
 import 'fluency/fluency_tools.dart';
 import '../core/fluency/fluency_store.dart';
-import 'profiles_sheet.dart';
+import 'account_menu.dart';
 import '../core/profiles.dart';
 import '../core/display_rotation.dart';
 import 'shell/sections.dart' show openSection;
 import 'shell/app_shell.dart';
 import '../ui/overlay_screen.dart';
+import '../core/voice_search.dart';
 
 import 'follow/follow_ui.dart';
 import 'marks/word_sheet.dart';
@@ -209,6 +211,10 @@ class _MushafPageScreenState extends State<MushafPageScreen>
     onRecitedWordChanged(qcWordOf(g, word0));
   }
 
+  /// Tests: how the marks on the pages are drawn now (a drag's preview too).
+  @visibleForTesting
+  Map<int, MarkVisual> get debugMarkVisuals => _marksLayer.visuals;
+
   /// Tests: how far memorize has revealed.
   @visibleForTesting
   int get debugMemoEnd => _memo?.revealedEnd ?? -1;
@@ -221,10 +227,23 @@ class _MushafPageScreenState extends State<MushafPageScreen>
   Offset _spanAt = Offset.zero;
   String _spanText = '';
 
-  void _spanStart(WordRef from) {
+  /// Where a drag over words began: Shift and the mouse, or ([held]) a
+  /// finger held on a word in Mark mode.
+  void _spanStart(WordRef from, MushafWord word, {bool held = false}) {
     _spanFrom = _spanTo = from;
+    _spanWord = word;
+    _spanHeld = held ? word : null;
     GestureBinding.instance.pointerRouter.addGlobalRoute(_spanRoute);
+    // Held: the word shows as the mark it may become, to say dragging on
+    // takes the words with it.
+    if (held) _spanPreview();
   }
+
+  /// The word a finger holds (Mark mode): let go on it, its sheet as ever.
+  MushafWord? _spanHeld;
+
+  /// The word the drag began on.
+  MushafWord? _spanWord;
 
   void _spanRoute(PointerEvent e) {
     final from = _spanFrom;
@@ -234,20 +253,50 @@ class _MushafPageScreenState extends State<MushafPageScreen>
       if (w != null && !w.isMarker) _spanTo = WordRef.fromGlobal(w.ayah, w.wordIdx);
       _spanAt = e.position;
       _spanShowLabel();
+      _spanPreview();
     } else if (e is PointerUpEvent || e is PointerCancelEvent) {
       GestureBinding.instance.pointerRouter.removeGlobalRoute(_spanRoute);
       _spanLabel?.remove();
       _spanLabel = null;
-      final to = _spanTo;
-      _spanFrom = _spanTo = null;
-      if (!mounted || e is PointerCancelEvent || to == null) return;
-      if (to.key == from.key) {
-        _marking.stepMark(context, from);
-      } else {
-        _marking.markSpan(context, from, to);
-      }
+      final to = _spanTo, held = _spanHeld, word = _spanWord;
+      _spanFrom = _spanTo = _spanHeld = _spanWord = null;
       _lastWordTap = DateTime.now();
+      if (!mounted || e is PointerCancelEvent || to == null) {
+        _marksLayer.clearPreview();
+        return;
+      }
+      if (to.key == from.key) {
+        _marksLayer.clearPreview();
+        // Not dragged: a held word's sheet; Shift and a click, its mark stepped.
+        held != null ? _showWord(held) : _marking.stepMark(context, from);
+        return;
+      }
+      // The right-click menu, for all the words: they stay lit till it goes.
+      if (word != null) {
+        _wordMenu(word, e.position, to: to, onClosed: _marksLayer.clearPreview);
+      } else {
+        _marksLayer.clearPreview();
+      }
     }
+  }
+
+  /// The words the drag covers, drawn on the page as the mark they'll
+  /// become (a mistake) while it lasts.
+  void _spanPreview() {
+    final from = _spanFrom, to = _spanTo;
+    if (from == null || to == null) return;
+    if (from.key == to.key) {
+      _marksLayer.setPreview({from.key});
+      return;
+    }
+    final (a, b) = from.globalAyah < to.globalAyah ||
+            (from.globalAyah == to.globalAyah && from.word0 <= to.word0)
+        ? (from, to)
+        : (to, from);
+    final words = Mark(id: '', bookId: '', ref: a, to: b, type: MarkType.mistake,
+            authorId: '', createdAt: 0, clientUpdated: 0)
+        .spanWords(MarksStore.ayahWords);
+    _marksLayer.setPreview({for (final w in words ?? [a, b]) w.key});
   }
 
   /// Beside the pointer while dragging: from where to where, how many words.
@@ -316,6 +365,10 @@ class _MushafPageScreenState extends State<MushafPageScreen>
   /// and the window size it was worked out for.
   final _dockLeftOn = ValueNotifier(false);
   bool _dockByCamera = false;
+
+  /// Madani 1405's tajwīd switch is up top (immersive, room by the camera;
+  /// or beside the dock in landscape), not in the edition popover.
+  bool _tajwidInBand = false;
   bool get _dockLeft => _dockLeftOn.value;
 
   /// The muṣḥaf home's ⋯ fan, open; its button (the fan's popovers open
@@ -416,6 +469,49 @@ class _MushafPageScreenState extends State<MushafPageScreen>
       });
     }
     PerfLog.start();
+    PackUpdates.instance.installed.addListener(_packUpdated);
+    // A downloaded print's update: looked for once a day, said once.
+    if (widget.home) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _lookForPackUpdates());
+    }
+  }
+
+  Future<void> _lookForPackUpdates() async {
+    final updates = PackUpdates.instance;
+    await updates.check();
+    for (final u in updates.available.values) {
+      if (!mounted || await updates.noted(u)) continue;
+      if (!mounted) return;
+      final l = context.l10n;
+      final name = mushafEditionName(l, u.edition);
+      final messenger = ScaffoldMessenger.maybeOf(context);
+      await updates.markNoted(u);
+      messenger?.showSnackBar(SnackBar(
+        persist: false,
+        duration: Duration(seconds: u.required ? 10 : 6),
+        content: Text(u.required ? l.packUpdateRequired(name) : l.packUpdateNotice(name)),
+        action: SnackBarAction(
+          label: l.packUpdate,
+          onPressed: () async {
+            try {
+              await updates.install(u);
+              messenger.showSnackBar(SnackBar(content: Text(l.packUpdated(name))));
+            } catch (e) {
+              debugPrint('pack update: $e');
+              messenger.showSnackBar(SnackBar(content: Text(l.followNetError)));
+            }
+          },
+        ),
+      ));
+    }
+  }
+
+  /// A print's update is in: its new pages, from here on (the old set's
+  /// files are gone).
+  void _packUpdated() {
+    if (!mounted || !isOriginalScript(_script)) return;
+    _pageMemo.clear();
+    _openOriginal();
   }
 
   @override
@@ -423,6 +519,14 @@ class _MushafPageScreenState extends State<MushafPageScreen>
     super.didChangeDependencies();
     _shell = ShellScope.maybeOf(context);
     _settingsRef = SettingsScope.of(context);
+    VoiceSearch.instance.addHost(_voiceSearch, _settingsRef!);
+    // Another book (of marks): where it was last open, unless that's off.
+    final book = MarksScope.maybeOf(context)?.activeBookId;
+    if (book != _seenBook) {
+      final was = _seenBook;
+      _seenBook = book;
+      if (was != null && book != null && _ready) _openBookPlace(book);
+    }
     if (_booted) return;
     _booted = true;
     _seenSetting = SettingsScope.of(context).mushafScript;
@@ -537,13 +641,14 @@ class _MushafPageScreenState extends State<MushafPageScreen>
 
   /// The print's files have gone (a folder moved, a drive away): back to New
   /// Madani at the same place, and a way to point to them again.
-  void _packGone(String script) {
+  /// With [stay], it was being switched to: the muṣḥaf open stays.
+  void _packGone(String script, {bool stay = false}) {
     final l = context.l10n;
     final messenger = ScaffoldMessenger.maybeOf(context);
     final name = mushafEditionName(l, script);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      _switchScript('uthmani');
+      if (!stay) _switchScript('uthmani');
       messenger?.showSnackBar(SnackBar(
         persist: false,
         duration: const Duration(seconds: 6),
@@ -573,6 +678,7 @@ class _MushafPageScreenState extends State<MushafPageScreen>
     if (a == null || s == null) return;
     final (first, last) = _originalPagesAt(_pendingPage ?? _page, s);
     a.warmClassic = s.oldMadaniCircle == 'classic';
+    a.warmMargins = s.mushafMargins;
     a.hold(this, first, last, reach: reach);
   }
 
@@ -662,6 +768,7 @@ class _MushafPageScreenState extends State<MushafPageScreen>
     // Saved with its script: after a switch, or a page mapped over from
     // the other script, the number is in this script's pages.
     ProgressScope.read(context).setLastMushafPage(_page, _script);
+    _noteBookPlace(_page);
     _pageN.value = _page;
     _prewarm(_page);
     _holdOriginal();
@@ -731,6 +838,30 @@ class _MushafPageScreenState extends State<MushafPageScreen>
   void _goToWord(WordRef w) => _showPage(_pageOfWord(w));
 
   /// Turns to [pg] (or its spread), unless it's showing.
+  /// The active book, as last seen: a change is a switch of books.
+  String? _seenBook;
+
+  /// [page] as where the active book is open.
+  void _noteBookPlace(int page) {
+    final book = MarksScope.read(context)?.activeBookId;
+    if (book == null) return;
+    final (surah, ayah) = MushafRepo.firstVerseOfPage(_script, page);
+    ProgressScope.read(context).setBookPlace(book, MushafRepo.globalAyahOf(surah, ayah));
+  }
+
+  /// [book] just became the active one: to its page, if it has one and the
+  /// setting says so.
+  void _openBookPlace(String book) {
+    if (!(_settingsRef?.bookOpensAtItsPage ?? true)) return;
+    final g = ProgressScope.read(context).placeOfBook(book);
+    if (g == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _seenBook != book) return;
+      final page = MushafRepo.pageForGlobalAyah(_script, g);
+      if (page != _page) _showPage(page);
+    });
+  }
+
   void _showPage(int pg) {
     final s = SettingsScope.of(context);
     final shown = (_desktop && _view(s) == 'spread') || _phoneSpread
@@ -916,9 +1047,11 @@ class _MushafPageScreenState extends State<MushafPageScreen>
     if (ok) _followSetView();
   }
 
-  /// A word heard while memorizing: shown (with what's before it). A jump
-  /// far on (a look-alike misheard) reveals nothing: it's told where they
-  /// are instead.
+  /// A word heard while memorizing: shown (with what's before it). Found
+  /// reciting elsewhere — on the page, near it, or anywhere in the muṣḥaf
+  /// (looked for in that order) — it goes there: everything before the word
+  /// heard shows, everything after it is hidden. (A look-alike a few āyāt
+  /// on isn't taken on one hearing: see FollowAligner's skip guard.)
   void _memoHeard() {
     final m = _memo;
     final place = FollowSession.instance.place;
@@ -926,14 +1059,17 @@ class _MushafPageScreenState extends State<MushafPageScreen>
     final t = MushafRepo.tokenOf(_script, place.$1, place.$2);
     FollowDebug.log(() => 'memo: heard token $t, revealed to ${m.revealedEnd}');
     final next = m.nextHiddenWord;
-    // Far on (a look-alike misheard), or back on a page before the one
-    // being memorized: it's told where they are instead.
+    // Far on, or back on a page before the one being memorized: there.
     final behind = t < m.revealedEnd &&
         m.revealedEnd - t > 30 &&
         MushafRepo.pageOfToken(_script, t) < MushafRepo.pageOfToken(_script, next);
     if (t > m.revealedEnd + 30 || behind) {
-      final (g, w) = MushafRepo.tokenAt(_script, next);
-      FollowSession.instance.setPosition(g, w < 0 ? 0 : w);
+      _memoRevealing = true;
+      try {
+        m.showThrough(t);
+      } finally {
+        _memoRevealing = false;
+      }
       return;
     }
     if (t < m.revealedEnd) return;
@@ -1229,14 +1365,17 @@ class _MushafPageScreenState extends State<MushafPageScreen>
     _marking.apply(context, WordRef.fromGlobal(wd.ayah, wd.wordIdx));
   }
 
-  /// A right-click's menu on a word or ۝.
-  void _wordMenu(MushafWord wd, Offset at) {
+  /// A right-click's menu on a word or ۝ — or, with [to], on the words
+  /// dragged over from it.
+  void _wordMenu(MushafWord wd, Offset at, {WordRef? to, VoidCallback? onClosed}) {
     _lastWordTap = DateTime.now();
     final ref = WordRef.fromGlobal(wd.ayah, wd.isMarker ? -1 : wd.wordIdx);
     showWordMenu(
       context,
       at,
       ref: ref,
+      to: to,
+      onClosed: onClosed,
       script: _script,
       sessionId: _marking.active ? _marking.sessionId : null,
       onEdit: _marking.recordOp,
@@ -1353,6 +1492,8 @@ class _MushafPageScreenState extends State<MushafPageScreen>
   @override
   void dispose() {
     if (identical(HomeLink._home, this)) HomeLink._home = null;
+    VoiceSearch.instance.removeHost(_voiceSearch);
+    PackUpdates.instance.installed.removeListener(_packUpdated);
     _recitedTick.dispose();
     _zoomCtrl.dispose();
     _zoomHintTimer?.cancel();
@@ -1437,6 +1578,7 @@ class _MushafPageScreenState extends State<MushafPageScreen>
     }
     _curSurah = MushafRepo.firstVerseOfPage(_script, page).$1;
     ProgressScope.read(context).setLastMushafPage(page, _script);
+    _noteBookPlace(page);
     _notePage(page);
     _prewarm(page);
     _holdOriginal();
@@ -1611,6 +1753,9 @@ class _MushafPageScreenState extends State<MushafPageScreen>
   /// The last script switch, to make switching straight back exact.
   ({String from, int fromPage, String to, int toPage})? _lastSwitch;
 
+  /// The latest switch: an earlier one still loading gives way to it.
+  int _switchToken = 0;
+
   Future<void> _switchScript(String v) async {
     if (v == _script) return;
     if (!kIndopakMushafAvailable && v == 'indopak') {
@@ -1618,21 +1763,18 @@ class _MushafPageScreenState extends State<MushafPageScreen>
       return;
     }
     _stopAudio();
-    _releaseOriginal();
+    final token = ++_switchToken;
     final from = _script, fromPage = _pendingPage ?? _page;
-    setState(() {
-      _ready = false;
-      _script = v;
-    });
     final st = SettingsScope.of(context);
     // The muṣḥaf keeps its own script preference, independent of the card
     // reader's quranScript: reading a page of the muṣḥaf in one script is not
     // a statement about which script you want the reader in, and the two
     // surfaces are navigated separately.
     st.update(() => st.mushafScript = v);
+    _seenSetting = v;
     await MushafRepo.ensure(from);
     await MushafRepo.ensure(v);
-    if (!mounted) return;
+    if (!mounted || token != _switchToken) return;
     // Straight back to the script we just came from, without turning a
     // page: the page we were on. (Mapping back by the middle word could
     // land one page off, since the two scripts break pages differently.)
@@ -1644,14 +1786,58 @@ class _MushafPageScreenState extends State<MushafPageScreen>
             back.from == v
         ? back.fromPage
         : MushafRepo.matchingPage(from, fromPage, v);
+    // The new muṣḥaf's pages load while the old stay on screen, the bars and
+    // rail with them: then only the pages change.
+    OriginalAtlas? next;
+    final s = _settingsRef ?? st;
+    if (isOriginalScript(v)) {
+      final lite = s.lite;
+      try {
+        next = await OriginalAtlas.open(v, await originalTierOfDevice(lite: lite));
+      } on Object catch (e) {
+        debugPrint('muṣḥaf: $e');
+        MushafPacks.forgetChecks();
+        if (!mounted || token != _switchToken) return;
+        // Its files are gone: this muṣḥaf stays, and a way to point to them.
+        st.update(() => st.mushafScript = from);
+        _seenSetting = from;
+        return _packGone(v, stay: true);
+      }
+      if (!mounted || token != _switchToken) return;
+      _originalLite = lite;
+      final (first, last) = _originalPagesAt(p, s);
+      next.warmClassic = s.oldMadaniCircle == 'classic';
+      next.warmMargins = s.mushafMargins;
+      next.hold(this, first, last);
+      await next.whenReady(first, maxMs: 1500);
+      if (last != first) await next.whenReady(last, maxMs: 500);
+    } else if (MushafAtlas.of(v) == null) {
+      await MushafAtlas.load(v, MushafRepo.tokensSync(v));
+    }
+    if (!mounted || token != _switchToken) {
+      if (!identical(next, _original)) next?.release(this);
+      return;
+    }
+    if (!identical(next, _original)) _releaseOriginal();
+    _original = next;
+    _pageMemo.clear();
+    _script = v;
+    _total = MushafRepo.pageCountSync(v);
+    _curSurah = MushafRepo.firstVerseOfPage(v, p).$1;
     _lastSwitch = (from: from, fromPage: fromPage, to: v, toPage: p);
     _page = p;
-    _ctrl?.dispose();
-    _ctrl = PageController(initialPage: p - 1);
-    _spreadCtrl?.dispose();
-    _spreadCtrl = _phoneSpread
-        ? PageController(initialPage: (_spreadStart(p) - 1) ~/ 2)
-        : null;
+    // The old pages still hold their controllers until the swap is built.
+    final oldCtrl = _ctrl, oldSpread = _spreadCtrl;
+    setState(() {
+      _ctrl = PageController(initialPage: p - 1);
+      _spreadCtrl = _phoneSpread
+          ? PageController(initialPage: (_spreadStart(p) - 1) ~/ 2)
+          : null;
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      oldCtrl?.dispose();
+      oldSpread?.dispose();
+    });
     await _load();
   }
 
@@ -1908,17 +2094,35 @@ class _MushafPageScreenState extends State<MushafPageScreen>
     nav.canPop() ? nav.pushReplacement(route) : nav.push(route);
   }
 
-  /// Go to page, or to the start of a sūrah.
-  void _showIndex() {
-    showMushafIndex(
-      context,
-      script: _script,
-      currentPage: _pendingPage ?? _page,
-      onPage: (p) => _jump(p),
-      // A count pill: to the first mark of that kind in the division, the
-      // word outlined.
-      onWord: _focusWord,
-    );
+  /// Go to page, or to the start of a sūrah. Words said for voice search
+  /// go into it.
+  Future<void> _showIndex() async {
+    _indexOpen = true;
+    try {
+      await showMushafIndex(
+        context,
+        script: _script,
+        currentPage: _pendingPage ?? _page,
+        onPage: (p) => _jump(p),
+        // A count pill: to the first mark of that kind in the division, the
+        // word outlined.
+        onWord: _focusWord,
+        voiceQuery: VoiceSearch.instance.query,
+      );
+    } finally {
+      _indexOpen = false;
+    }
+  }
+
+  bool _indexOpen = false;
+
+  /// «ابحث» said: the search, unless something's over the page (the
+  /// search already open takes the words).
+  bool _voiceSearch() {
+    if (_indexOpen) return true;
+    if (!mounted || !(ModalRoute.of(context)?.isCurrent ?? true)) return false;
+    _showIndex();
+    return true;
   }
 
   void _showSettings() {
@@ -2038,6 +2242,9 @@ class _MushafPageScreenState extends State<MushafPageScreen>
         if (!_chrome) _setChrome(true);
       },
       child: Scaffold(
+        // The keyboard comes up over the page, never squeezing it: what's
+        // typed in (comments, search) is in a dialog or sheet of its own.
+        resizeToAvoidBottomInset: false,
         backgroundColor: _look(s).edge ? paper.paper : paper.bg,
         body: _withLinkBar(
           paper,
@@ -2249,7 +2456,11 @@ class _MushafPageScreenState extends State<MushafPageScreen>
           : (_marking.active ? _markWord : _playWordAudio)
       ..onLongPressWord = _memorizing
           ? _memoHold
-          : (_marking.active || _reviewing ? _showWord : _playAndShowWord)
+          : (_marking.active && !_reviewing
+              // Mark mode: held and dragged, one mark over the words
+              // (let go where it was held: its sheet, as ever).
+              ? ((wd) => _spanStart(WordRef.fromGlobal(wd.ayah, wd.wordIdx), wd, held: true))
+              : (_reviewing ? _showWord : _playAndShowWord))
       ..onTapVerse = _memorizing
           ? (_tapReveals(s) ? ((_) => _memoStep()) : _memoPlayVerse)
           : _onTapVerse
@@ -2265,7 +2476,7 @@ class _MushafPageScreenState extends State<MushafPageScreen>
             if (!wd.isMarker &&
                 useDesktop(context) &&
                 s.keymap.mouseActionFor(buttons) == MouseAction.stepMark) {
-              _spanStart(WordRef.fromGlobal(wd.ayah, wd.wordIdx));
+              _spanStart(WordRef.fromGlobal(wd.ayah, wd.wordIdx), wd);
               _lastWordTap = DateTime.now();
               return true;
             }
@@ -2396,6 +2607,7 @@ class _MushafPageScreenState extends State<MushafPageScreen>
       topLine,
       _original,
       s.oldMadaniCircle,
+      s.mushafMargins,
     ];
     final key = '$page/${spine ?? ''}';
     final memo = _pageMemo.remove(key);
@@ -2431,6 +2643,7 @@ class _MushafPageScreenState extends State<MushafPageScreen>
       topLine: topLine,
       original: _original,
       classicCircle: s.oldMadaniCircle == 'classic',
+      margins: s.mushafMargins,
     );
     // The least recently used go first (a spread keeps six pages alive).
     while (_pageMemo.length >= 20) {
@@ -2718,11 +2931,11 @@ class _MushafPageScreenState extends State<MushafPageScreen>
         final print = _original;
         if (print != null) {
           // The print's opening pages: down to their border.
-          if (head != null && print.pages.rows.containsKey(i + 1)) {
+          if (head != null && print.pages.isOpening(i + 1) && !s.mushafMargins) {
             final d = print.dataOf(i + 1);
-            final fit = b.width / d.blockW;
+            final fit = b.width / d.frameW;
             final top =
-                (b.height - 15 * d.pitch * fit) / 2 +
+                (b.height - d.frameH * fit) / 2 +
                 (d.rowCentres.first - d.pitch * .55) * fit;
             drop = (top - 8).clamp(0.0, b.height);
           }
@@ -3441,13 +3654,7 @@ class _MushafPageScreenState extends State<MushafPageScreen>
             () => openSection(context, AppSection.hifz, fromLeft: _dockLeftOn),
           );
         }
-        if (hit(KeyAction.bookmarkPage)) {
-          return did(
-            () => ProgressScope.read(
-              context,
-            ).togglePageBookmark(_script, _pendingPage ?? _page),
-          );
-        }
+        if (hit(KeyAction.bookmarkPage)) return did(_bookmarkKey);
         if (hit(KeyAction.openIndex)) return did(() => _hifzIndex(Division.surah));
         if (hit(KeyAction.search)) return did(() => _hifzIndex(Division.surah, focusField: true));
         if (hit(KeyAction.goToPage)) return did(() => _hifzIndex(Division.page, focusField: true));
@@ -3618,26 +3825,36 @@ class _MushafPageScreenState extends State<MushafPageScreen>
 
   /// The two facing pages from [first] (right) and [first] + 1 (left);
   /// with a [gap], a line down its middle, and with a [rail], each page's
-  /// margin on its outer side.
+  /// margin on its outer side. A last page without one facing it (an odd
+  /// number of pages) stands alone, in the middle.
   Widget _spreadRow(int first, Size avail, AppSettings s, MushafPaper paper,
       {bool compact = false, double rail = 0, double gap = 0}) {
     final left = first + 1;
+    final alone = left > _total;
     final rb = _spreadBoxOf(first, avail, s, compact: compact);
-    final lb =
-        left <= _total ? _spreadBoxOf(left, avail, s, compact: compact) : rb;
-    return Row(mainAxisSize: MainAxisSize.min, children: [
-      if (rail > 0)
+    if (alone) {
+      return Row(mainAxisSize: MainAxisSize.min, textDirection: TextDirection.rtl, children: [
+        if (rail > 0)
+          SizedBox(width: rail, height: rb.height, child: _hifzRail(first, paper, rail)),
         SizedBox(
-            width: rail,
+            width: rb.width,
             height: rb.height,
-            child: left <= _total ? _hifzRail(left, paper, rail) : null),
+            child: _pageView(first, s, paper, compact: compact)),
+        // (The rail's room on the other side too, so the page is centred.)
+        if (rail > 0) SizedBox(width: rail, height: rb.height),
+      ]);
+    }
+    final lb = _spreadBoxOf(left, avail, s, compact: compact);
+    // Laid out from the right (the right page first), so each rail is
+    // painted after its page: a page's edge (its paper, its shade) reaching
+    // past its box never covers the left page's lantern.
+    return Row(mainAxisSize: MainAxisSize.min, textDirection: TextDirection.rtl, children: [
+      if (rail > 0)
+        SizedBox(width: rail, height: rb.height, child: _hifzRail(first, paper, rail)),
       SizedBox(
-        width: lb.width,
-        height: rb.height,
-        child: left <= _total
-            ? _pageView(left, s, paper, spine: 'left', compact: compact)
-            : const SizedBox(),
-      ),
+          width: rb.width,
+          height: rb.height,
+          child: _pageView(first, s, paper, spine: 'right', compact: compact)),
       if (gap > 0)
         SizedBox(
           width: gap,
@@ -3647,11 +3864,12 @@ class _MushafPageScreenState extends State<MushafPageScreen>
                   width: 1, height: rb.height, child: ColoredBox(color: paper.line))),
         ),
       SizedBox(
-          width: rb.width,
-          height: rb.height,
-          child: _pageView(first, s, paper, spine: 'right', compact: compact)),
+        width: lb.width,
+        height: rb.height,
+        child: _pageView(left, s, paper, spine: 'left', compact: compact),
+      ),
       if (rail > 0)
-        SizedBox(width: rail, height: rb.height, child: _hifzRail(first, paper, rail)),
+        SizedBox(width: rail, height: rb.height, child: _hifzRail(left, paper, rail)),
     ]);
   }
 
@@ -4193,19 +4411,30 @@ class _MushafSettingsSheet extends StatelessWidget {
                   onChanged: (v) => s.update(() => s.dockByCamera = v),
                 ),
               ),
-            // (A printed word is one image: it can't colour its letters.)
+            // (A printed word is one image: only a print made with its
+            // colours apart, Madani 1405's, can colour its letters.)
             QRow(
               title: context.l10n.tajwidColors,
-              subtitle: isOriginalScript(script)
-                  ? context.l10n.edNoColouring
-                  : null,
+              subtitle: !canShowTajwid(script) ? context.l10n.edNoColouring : null,
               control: QSwitch(
-                value: s.mushafTajwid && !isOriginalScript(script),
-                onChanged: isOriginalScript(script)
+                value: s.mushafTajwid && canShowTajwid(script),
+                onChanged: !canShowTajwid(script)
                     ? null
                     : (v) => s.update(() => s.mushafTajwid = v),
               ),
             ),
+            // A print whose pages are whole (Indo-Pak): with their border
+            // and margins, or the text alone, filling the room.
+            if (hasPrintMargins(script))
+              QRow(
+                key: const ValueKey('print-margins'),
+                title: context.l10n.printMargins,
+                subtitle: context.l10n.printMarginsSub,
+                control: QSwitch(
+                  value: s.mushafMargins,
+                  onChanged: (v) => s.update(() => s.mushafMargins = v),
+                ),
+              ),
             if (kMushafCustomization) ...[
               QRow(
                 title: context.l10n.pageHeader,
@@ -4303,8 +4532,8 @@ class _MushafSettingsSheet extends StatelessWidget {
                   onChanged: (v) => s.update(() => s.showFixedMarks = v),
                 ),
               ),
-              if (store.books.length > 1)
-                for (final b in store.books)
+              if (store.openBooks.length > 1)
+                for (final b in store.openBooks)
                   QRadioRow(
                     title: b.name,
                     subtitle: context.l10n.mkMarkBook,
@@ -4531,6 +4760,9 @@ class _MushafPageView extends StatelessWidget {
   /// Draws the page from the print's own atlases.
   final OriginalAtlas? original;
   final bool classicCircle;
+
+  /// A whole printed page, with its border and margins (where it has them).
+  final bool margins;
   const _MushafPageView({
     required this.page,
     required this.script,
@@ -4555,6 +4787,7 @@ class _MushafPageView extends StatelessWidget {
     this.topLine,
     this.original,
     this.classicCircle = false,
+    this.margins = false,
   });
 
   @override
@@ -4958,7 +5191,9 @@ class _MushafPageView extends StatelessWidget {
           atlas: atlas,
           page: page,
           ink: ink,
-          ornament: paper.frame,
+          // The Indo-Pak print's black and white: its frames and circles
+          // in the ink, as printed, not the theme's colour.
+          ornament: atlas.script == kIndoPakPrint ? ink : paper.frame,
           accent: paper.acc,
           strongBg: paper.hl2,
           verseBg: paper.hl,
@@ -4970,6 +5205,10 @@ class _MushafPageView extends StatelessWidget {
           hideFrom: hideFrom,
           fitWidth: wideLayout,
           classicCircle: classicCircle,
+          margins: margins,
+          // The print's own colours, when the page shows tajwīd.
+          tajwid: tajwid == null ? null : printTajwidColours(paper.dark),
+          paper: paper.paper,
         ),
       );
     }
@@ -5401,6 +5640,8 @@ Widget mushafPageForPrint({
   required MushafMarksSource marks,
   OriginalAtlas? original,
   bool classicCircle = false,
+  bool tajwid = false,
+  bool margins = false,
 }) => _MushafPageView(
   page: page,
   script: script,
@@ -5417,4 +5658,6 @@ Widget mushafPageForPrint({
   handlers: MushafTapHandlers(),
   original: original,
   classicCircle: classicCircle,
+  margins: margins,
+  tajwid: tajwid ? tajwidColorsForDark(paper.dark) : null,
 );

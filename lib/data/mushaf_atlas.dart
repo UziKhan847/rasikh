@@ -28,9 +28,13 @@ class MushafAtlas {
   final List<AtlasTier> tiers;
   final Uint16List wordAdvance;
   final Uint32List wordGlyphStart;
-  final Uint16List glyphId; // atlas glyph per word glyph
+  /// Atlas glyph per word glyph; [fullWidth] set: on a narrowed line, the
+  /// glyph is drawn at its own width (an āyah frame, a glyph narrowed in
+  /// its own sprite) — mask it off with [glyphMask] for the glyph itself.
+  final Uint16List glyphId;
+  static const fullWidth = 0x8000, glyphMask = 0x7FFF;
   final Int16List glyphX, glyphY; // font units from the word's left/baseline
-  final Uint16List tokenWord;
+  final List<int> tokenWord;
   final Int16List tokenGap; // font units to the next token (0 at line end)
   final Uint32List tajwidStart;
   final Uint8List tajwidPairs; // (glyph index within word, rule) pairs
@@ -39,6 +43,12 @@ class MushafAtlas {
   /// digitalkhatt's engine): a narrow line is meant narrow, so only
   /// rounding is left to spread.
   final bool justified;
+
+  /// Lines the layout narrowed (format 4), by their first token: how many
+  /// tokens the line holds, and the factor it's drawn across at — its
+  /// glyphs keep their full width in the atlas, the line is squeezed as
+  /// it's drawn.
+  final Map<int, (int, double)> squeeze;
 
   MushafAtlas._(
     this.upem,
@@ -56,6 +66,7 @@ class MushafAtlas {
     this.tajwidStart,
     this.tajwidPairs,
     this.justified,
+    this.squeeze,
   );
 
   static final Map<String, MushafAtlas> _loaded = {};
@@ -238,12 +249,25 @@ class MushafAtlas {
     align();
     final gy = i16s(n);
     align();
-    final tokWord = u16s(tokenCount);
+    // Format 4: more word shapes than 16 bits hold.
+    final List<int> tokWord = version >= 4 ? u32s(tokenCount) : u16s(tokenCount);
     align();
     final tokGap = i16s(tokenCount);
     align();
     final tjStart = u32s(tokenCount + 1);
     final pairs = u8s(tjStart[tokenCount] * 2);
+    final squeeze = <int, (int, double)>{};
+    if (version >= 4) {
+      align();
+      final n = u32();
+      final first = u32s(n);
+      final count = u32s(n);
+      final f = bytes.buffer.asFloat32List(o, n);
+      o += n * 4;
+      for (var i = 0; i < n; i++) {
+        squeeze[first[i]] = (count[i], f[i]);
+      }
+    }
     return MushafAtlas._(
       upem,
       asc,
@@ -260,6 +284,7 @@ class MushafAtlas {
       tjStart,
       pairs,
       version >= 3,
+      squeeze,
     );
   }
 

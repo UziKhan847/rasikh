@@ -72,7 +72,7 @@ class ButtonGuide extends StatelessWidget {
         row(AppIcons.zoom, l.hzZoom, l.gdZoom),
         row(AppIcons.pdf, l.tcExport, l.gdExport),
         row(AppIcons.chart, l.hsTitle, l.gdHistory),
-        row(AppIcons.person, l.prfTitle, l.gdProfile),
+        row(AppIcons.person, l.acTitle, l.gdProfile),
         row(AppIcons.settings, l.settings, l.gdSettings, l.gdSettingsHold),
         QSectionLabel(l.tcMark),
         row(AppIcons.comment, l.mkComment, l.gdComment),

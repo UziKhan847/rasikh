@@ -54,6 +54,12 @@ class FollowAlignerSettings {
   final int maxPairFanout;
   final double surahBonus;
 
+  /// Moving on past the next āyah (a look-alike a few āyāt on, as a
+  /// refrain that comes again and again): only once this many transcripts
+  /// in a row agree, each where the last was or a little on — a second or
+  /// two of reciting there.
+  final int skipConfirm;
+
   const FollowAlignerSettings({
     this.tailWords = 4,
     this.lookahead = 12,
@@ -67,6 +73,7 @@ class FollowAlignerSettings {
     this.discoveryThreshold = .72,
     this.maxPairFanout = 300,
     this.surahBonus = .05,
+    this.skipConfirm = 4,
   });
 }
 
@@ -81,8 +88,15 @@ class FollowAligner {
   /// The muṣḥaf's words, bare ([FollowText.word]), in reading order.
   final List<String> words;
 
-  /// Each word's sūrah.
+  /// Each word's sūrah, and (when given) its āyah: moving on past the
+  /// next āyah waits for agreement ([FollowAlignerSettings.skipConfirm]).
   final Uint8List surahOf;
+  final Int32List? ayahOf;
+
+  /// A skip on (past the next āyah) waiting to be agreed: where, and how
+  /// many transcripts so far.
+  int? _skipAt;
+  int _skipHits = 0;
   final Map<String, List<int>> _pairs = {};
   final _d = WordDistance();
 
@@ -104,7 +118,8 @@ class FollowAligner {
   /// How much less well a place may match and still win for being in view.
   static const _tie = .04;
 
-  FollowAligner(this.words, this.surahOf, {this.settings = const FollowAlignerSettings()}) {
+  FollowAligner(this.words, this.surahOf,
+      {this.ayahOf, this.settings = const FollowAlignerSettings()}) {
     for (var i = 1; i < words.length; i++) {
       (_pairs['${words[i - 1]} ${words[i]}'] ??= []).add(i);
     }
@@ -170,6 +185,8 @@ class FollowAligner {
 
   void _resetTracking() {
     _candidate = null;
+    _skipAt = null;
+    _skipHits = 0;
     _pending = -1;
     _hits = 0;
     _misses = 0;
@@ -219,6 +236,7 @@ class FollowAligner {
       return const [];
     }
     _misses = 0;
+    if (!_agreed(best)) return const [];
     if (best == _pending) {
       _hits++;
     } else {
@@ -232,6 +250,34 @@ class FollowAligner {
     _heard = target;
     _surah = surahOf[target];
     return [FollowProgress(target)];
+  }
+
+  /// Whether moving to [j] may go ahead: anywhere up to the end of the next
+  /// āyah, or back, at once; further on only once [FollowAlignerSettings
+  /// .skipConfirm] transcripts in a row have agreed (each where the last
+  /// was, or up to a dozen words on).
+  bool _agreed(int j) {
+    final ayah = ayahOf;
+    if (ayah == null || _heard < 0 || j <= _heard) {
+      _skipAt = null;
+      return true;
+    }
+    final here = ayah[math.min(_heard + 1, ayah.length - 1)];
+    if (ayah[j] <= here + 1) {
+      _skipAt = null;
+      return true;
+    }
+    final at = _skipAt;
+    if (at != null && j >= at && j - at <= 12) {
+      _skipHits++;
+    } else {
+      _skipHits = 1;
+    }
+    _skipAt = j;
+    if (_skipHits < settings.skipConfirm) return false;
+    _skipAt = null;
+    _skipHits = 0;
+    return true;
   }
 
   /// How well [tail] matches the words ending at [end], 0..1.
@@ -259,6 +305,8 @@ class FollowAligner {
       for (var j = from; j <= to; j++) (j, _tailScore(tail, j)),
     ]);
     if (bestScore < settings.matchThreshold + .08) return null;
+    // Past the next āyah: not on one transcript (a look-alike on).
+    if (!_agreed(best)) return const [];
     // Where they were, or on: going on. Further back: a jump (a repeat).
     final on = best >= _heard - 1;
     _heard = on ? math.max(best, _heard) : best;
@@ -305,6 +353,7 @@ class FollowAligner {
         ),
     ]);
     if (bestScore < settings.discoveryThreshold) return const [];
+    if (_placed && !_agreed(bestEnd)) return const [];
     // Found a little further on: that's just going on.
     final onward = _placed && bestEnd > _heard && bestEnd - _heard <= settings.nearAhead;
     // Anywhere else, only once a second transcript agrees (the same place,

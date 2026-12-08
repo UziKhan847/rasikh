@@ -16,7 +16,9 @@ import 'core/l10n.dart';
 import 'core/marks/marks_store.dart';
 import 'core/perf_log.dart';
 import 'core/profiles.dart';
+import 'core/sync/lww_map.dart';
 import 'core/sync/pocketbase_backend.dart';
+import 'core/sync/sync_backend.dart';
 import 'core/sync/sync_engine.dart';
 import 'core/settings.dart';
 import 'core/theme.dart';
@@ -48,7 +50,27 @@ Future<void> main() async {
   final sync = SyncEngine(
       store: marks,
       // The active profile's account.
-      backend: await syncBackendFor(settings.syncServer, authKey: profiles.syncAuthKey));
+      backend: profiles.offline
+          ? const NoServerBackend()
+          : await syncBackendFor(settings.syncServer, authKey: profiles.syncAuthKey));
+  // With the books, to the account's other devices.
+  sync.stateParts = {
+    'bookmarks': StatePart(read: () => progress.bookmarkState, merge: progress.mergeBookmarks),
+    'place': StatePart(read: () => progress.placeState, merge: progress.mergePlace),
+    'archived': StatePart(read: () => marks.archivedState, merge: marks.mergeArchived),
+  };
+  progress.onStateEdit = sync.noteState;
+  // Each mark book its own bookmarks: the open book's show.
+  progress.currentBook = () => marks.ready ? marks.activeBookId : null;
+  String? openBook;
+  marks.addListener(() {
+    final now = marks.ready ? marks.activeBookId : null;
+    if (now == openBook) return;
+    openBook = now;
+    progress.bookChanged();
+  });
+  fluency.bind(marks,
+      name: () => lookupAppLocalizations(Locale(settings.language)).mkMe);
   unawaited(marks.load().then((_) => sync.start()));
   WidgetsBinding.instance.addPostFrameCallback((_) {
     _warmUpFonts();

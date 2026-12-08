@@ -842,8 +842,13 @@ def ascender_descender(font_path):
 
 def main():
     os.makedirs(OUT, exist_ok=True)
+    # The Madani muṣḥaf now comes from DigitalKhatt's own atlas, in the New
+    # Madani print's layout: tool/mushaf_atlas/from_dk_atlas.py. Name it to
+    # rebuild the old way: gen_atlas.py uthmani
+    only = sys.argv[1:] or ['indopak']
     for script, cfg in SCRIPTS.items():
-        build(script, cfg)
+        if script in only:
+            build(script, cfg)
 
 
 if __name__ == '__main__':

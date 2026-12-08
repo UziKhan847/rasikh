@@ -1,3 +1,5 @@
+import 'package:rasikh/core/marks/pdf_book.dart';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -197,8 +199,20 @@ void main() {
             reason: 'to the margin');
       }
       expect(sheet.page.height, greaterThan(480));
-      final bytes = await buildPagesPdf(sheets);
+      final bytes = await buildPagesPdf((sheets, pagesBookFile(e, [6])));
       expect(String.fromCharCodes(bytes.take(4)), '%PDF');
+      // The page's marks in its corner's code, and all of them inside the PDF.
+      final code = sheet.code!;
+      final qr = qrBoxOf(code.length);
+      expect(qr.right, lessThanOrEqualTo(595 - 14));
+      expect(qr.bottom, lessThanOrEqualTo(842 - 14));
+      for (final (_, left, box) in sheet.notes) {
+        if (!left) expect(box.bottom, lessThanOrEqualTo(qr.top), reason: 'notes stop above it');
+      }
+      final inside = bookFileInPdf(bytes)!;
+      final j = jsonDecode(inside) as Map;
+      expect(((j['books'] as List).single as Map)['marks'] as List, hasLength(3),
+          reason: 'the exported page\'s marks, not 2:255 on page 42');
       const keep = String.fromEnvironment('PAGES_PDF');
       if (keep.isNotEmpty) File(keep).writeAsBytesSync(bytes);
     });

@@ -11,6 +11,7 @@ import 'export_delivery.dart' show ExportOut, deliverExport;
 import '../../core/l10n.dart';
 import '../../core/marks/marks_model.dart';
 import '../../core/marks/marks_store.dart';
+import '../../core/marks/pdf_book.dart';
 import '../../core/marks/report.dart';
 import '../../core/marks/review.dart';
 import '../../core/marks/word_ref.dart';
@@ -62,7 +63,9 @@ String marksPdfName(String name, int first, int last, DateTime date, {String? ve
 /// profile has none of its own).
 String exportOwnerName(BuildContext context, String bookName) {
   final profile = ProfileScope.maybeOf(context)?.active.name.trim() ?? '';
-  return profile.isEmpty ? bookName : profile;
+  if (profile.isNotEmpty) return profile;
+  final me = MarksScope.maybeOf(context)?.me.displayName.trim() ?? '';
+  return me.isEmpty ? bookName : me;
 }
 
 /// Each mark of [report], numbered in the report's order (by mark id).
@@ -144,8 +147,11 @@ class ReportPdfInput {
   final PdfText totalLine;
   final List<PdfGroup> groups;
   final Uint8List regular, bold;
+
+  /// The report's marks as a book file, carried inside the PDF.
+  final String? book;
   const ReportPdfInput(this.rtl, this.title, this.coverLines, this.totalsHead,
-      this.totals, this.totalLine, this.groups, this.regular, this.bold);
+      this.totals, this.totalLine, this.groups, this.regular, this.bold, {this.book});
 }
 
 /// A piece of text for the PDF: plain [text] where the `pdf` package can
@@ -359,6 +365,13 @@ Future<ReportPdfInput> prepareReport(
     groups,
     await font('Inter-Regular.ttf'),
     await font('Inter-Bold.ttf'),
+    book: store == null
+        ? null
+        : bookFileFor(store, report.bookId, markIds: {
+            for (final g in report.groups)
+              for (final a in g.ayahs)
+                for (final m in a.marks) m.mark.id
+          }),
   );
 }
 
@@ -506,6 +519,7 @@ Future<PdfImage> paintTextImage(
 Future<Uint8List> buildReportPdf(ReportPdfInput d) async {
   final doc = pw.Document(creator: 'Rāsikh');
   addReportPages(doc, d);
+  if (d.book case final book?) attachBookFile(doc, book);
   return doc.save();
 }
 

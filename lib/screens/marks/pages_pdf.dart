@@ -12,6 +12,8 @@ import '../../core/fluency/fluency_store.dart' show FluencyVisual;
 import '../../core/l10n.dart';
 import '../../core/marks/marks_model.dart';
 import '../../core/marks/marks_store.dart';
+import '../../core/marks/pdf_book.dart';
+import '../../core/marks/print_code.dart';
 import '../../core/marks/review.dart';
 import '../../core/marks/word_ref.dart';
 import '../../core/settings.dart';
@@ -207,7 +209,7 @@ const _paperW = 595.0, _paperH = 842.0;
 
 /// The outer margin, a margin's notes, and the gap between them and the
 /// page — notes on both sides of it, each in the one nearer its word.
-const _outer = 26.0, _noteW = 96.0, _gap = 12.0;
+const _outer = 14.0, _noteW = 76.0, _gap = 8.0;
 const _pageY = 52.0;
 
 /// A note's number, above its text.
@@ -239,9 +241,40 @@ class PrintSheet {
 
   /// Lines from a word to its note (points x, y, …), in a faint colour.
   final List<(List<double>, int colour)> leaders;
+
+  /// The page's marks as a QR code's squares, for its corner (see
+  /// [PageCode]): a printed copy photographed back in.
+  final List<List<bool>>? code;
   const PrintSheet(this.page, this.pageX, this.pageY, this.texts,
-      [this.badges = const [], this.notes = const [], this.leaders = const []]);
+      [this.badges = const [], this.notes = const [], this.leaders = const [], this.code]);
 }
+
+/// Where a sheet's QR code is: its corner, the paper's bottom right, inside
+/// what printers can reach. [squares]: the code's width in squares.
+Rect qrBoxOf(int squares) {
+  final side = (squares + 4) * kQrModule;
+  return Rect.fromLTWH(_paperW - 16 - side, _paperH - 16 - side, side, side);
+}
+
+/// [e]'s marks on [page], as its QR code's squares (null: none on it).
+List<List<bool>>? pageCodeOf(PagesExport e, int page, String bookName) {
+  final ms = e.marksByPage[page];
+  if (ms == null || ms.isEmpty) return null;
+  return qrSquares(encodePageCode(PageCode(
+    bookId: e.bookId,
+    bookName: bookName,
+    script: e.script,
+    page: page,
+    marks: [
+      for (final m in ms)
+        CodedMark(m.ref, m.type, to: m.to, fixed: e.store.isFixed(m), comment: m.comment.trim()),
+    ],
+  )));
+}
+
+/// The book file inside the PDF: [e]'s marks on [pages], in full.
+String pagesBookFile(PagesExport e, List<int> pages) => bookFileFor(e.store, e.bookId,
+    markIds: {for (final p in pages) for (final m in e.marksByPage[p] ?? const <Mark>[]) m.id});
 
 /// Paints every page of [e], with a progress dialog, lays the PDF out off
 /// the UI thread, then shares it ([print]: print preview).
@@ -269,7 +302,7 @@ Future<void> makePagesPdf(BuildContext context, PagesExport e,
   try {
     final sheets = await preparePages(context, e, pages,
         onProgress: (done) => progress.value = (done, pages.length));
-    bytes = await compute(buildPagesPdf, sheets);
+    bytes = await compute(buildPagesPdf, (sheets, pagesBookFile(e, pages)));
   } catch (err, st) {
     error = err;
     debugPrint('[pages] $err\n$st');
@@ -345,8 +378,12 @@ Future<List<PrintSheet>> preparePages(
   final sheets = <PrintSheet>[];
   var done = 0;
   for (final page in pages) {
+    final code = pageCodeOf(e, page, book);
+    final qr = code == null ? null : qrBoxOf(code.length);
+    // Compact: the page clear of the code in the corner.
+    final roomH = compact && qr != null ? qr.top - 6 - pageY : _paperH - pageY - 40;
     final box = MushafGeometry.pageBox(
-        Size(pageW, _paperH - pageY - 40), e.script,
+        Size(pageW, roomH), e.script,
         look: look, header: false, page: page);
     // Bound by the height: as wide as that leaves it, centred.
     final size = Size(box.width, box.height);
@@ -372,6 +409,8 @@ Future<List<PrintSheet>> preparePages(
         marks: marks,
         original: original,
         classicCircle: settings.oldMadaniCircle == 'classic',
+        tajwid: settings.mushafTajwid && canShowTajwid(e.script),
+        margins: settings.mushafMargins,
       ), settings),
       size,
     );
@@ -389,7 +428,8 @@ Future<List<PrintSheet>> preparePages(
       ..add((mid, x + (size.width - mid.width) / 2, headY))
       ..add((right, x + size.width - right.width, headY));
     // ── the foot: whose marks, and when ──
-    final foot = await text('$book · $today', size: 7.5, color: sub, width: size.width);
+    final foot = await text('$book · $today',
+        size: 7.5, color: sub, width: math.min(size.width, (qr?.left ?? _paperW) - x - 8));
     texts.add((foot, x, _paperH - 26));
 
     // ── compact: a numbered badge at each mark's word ──
@@ -403,7 +443,7 @@ Future<List<PrintSheet>> preparePages(
         final colour = e.store.isFixed(m) ? 0xFF6E8F7A : mp.colorOf(m.type).toARGB32();
         badges.add((x + at.right, pageY + at.top, n, colour));
       }
-      sheets.add(PrintSheet(image, x, pageY, texts, badges));
+      sheets.add(PrintSheet(image, x, pageY, texts, badges, const [], const [], code));
       onProgress?.call(++done);
       await Future<void>.delayed(Duration.zero);
       continue;
@@ -436,8 +476,9 @@ Future<List<PrintSheet>> preparePages(
     }
     final notes = <(int, bool, Rect)>[];
     final leaders = <(List<double>, int)>[];
-    final bottom = _paperH - 40;
     for (final leftSide in [true, false]) {
+      // The right margin stops above the code in its corner.
+      final bottom = !leftSide && qr != null ? qr.top - 6 : _paperH - 40;
       final side = pending.where((n) => n.left == leftSide).toList()
         ..sort((a, b) => a.at.top != b.at.top ? a.at.top.compareTo(b.at.top) : a.n.compareTo(b.n));
       if (side.isEmpty) continue;
@@ -495,7 +536,7 @@ Future<List<PrintSheet>> preparePages(
         }
       }
     }
-    sheets.add(PrintSheet(image, x, y, texts, badges, notes, leaders));
+    sheets.add(PrintSheet(image, x, y, texts, badges, notes, leaders, code));
     onProgress?.call(++done);
     await Future<void>.delayed(Duration.zero);
   }
@@ -608,9 +649,10 @@ Future<(PdfImage, Map<(int, int), Rect>)> _paintOffscreen(
 }
 
 /// Lays the sheets out as an A4 PDF. Pure: runs in another isolate.
-Future<Uint8List> buildPagesPdf(List<PrintSheet> sheets) async {
+Future<Uint8List> buildPagesPdf((List<PrintSheet>, String?) m) async {
   final doc = pw.Document(creator: 'Rāsikh');
-  addPageSheets(doc, sheets);
+  addPageSheets(doc, m.$1);
+  if (m.$2 case final book?) attachBookFile(doc, book);
   return doc.save();
 }
 
@@ -620,6 +662,7 @@ Future<Uint8List> buildPagesReportPdf((List<PrintSheet>, ReportPdfInput) m) asyn
   final doc = pw.Document(creator: 'Rāsikh');
   addPageSheets(doc, m.$1);
   addReportPages(doc, m.$2);
+  if (m.$2.book case final book?) attachBookFile(doc, book);
   return doc.save();
 }
 
@@ -657,6 +700,9 @@ void addPageSheets(pw.Document doc, List<PrintSheet> sheets) {
           ),
         for (final (x, y, n, colour) in s.badges)
           pw.Positioned(left: x - 6, top: y - 6, child: numberBadge(n, colour, size: 11)),
+        if (s.code case final code?)
+          pw.Positioned(
+              left: qrBoxOf(code.length).left, top: qrBoxOf(code.length).top, child: qrWidget(code)),
       ]),
     ));
   }

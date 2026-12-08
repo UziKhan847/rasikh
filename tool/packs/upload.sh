@@ -4,7 +4,8 @@
 #
 #   RASIKH_DL_SSH=deploy@your-server tool/packs/upload.sh
 #
-# Optional: RASIKH_DL_DIR (default /srv/rasikh-dl), RASIKH_DL_URL (e.g.
+# Optional: RASIKH_DL_PORT (SSH port, default 22), RASIKH_DL_DIR (default
+# /srv/rasikh-dl), RASIKH_DL_URL (e.g.
 # https://dl.example.com, to check the result from outside).
 #
 # A pack already on the server is never replaced (published packs never
@@ -16,6 +17,9 @@ cd "$(dirname "$0")/../.."
 SSH="${RASIKH_DL_SSH:?set RASIKH_DL_SSH, e.g. deploy@your-server}"
 DIR="${RASIKH_DL_DIR:-/srv/rasikh-dl}"
 SRC=build/packs
+PORT="${RASIKH_DL_PORT:-22}"
+ssh() { command ssh -p "$PORT" "$@"; }
+scp() { command scp -P "$PORT" "$@"; }
 
 [ -f "$SRC/catalog.json" ] && [ -f "$SRC/catalog.json.sig" ] ||
   { echo "No signed catalog in $SRC: run build_packs.py, then sign_catalog.dart sign." >&2; exit 1; }
@@ -25,7 +29,7 @@ dart run tool/packs/sign_catalog.dart verify "$SRC/catalog.json"
 
 echo "2/4 Uploading new packs (existing ones are left alone)…"
 ssh "$SSH" "mkdir -p '$DIR/packs'"
-rsync -a --ignore-existing --chmod=D755,F644 --info=progress2 "$SRC/packs/" "$SSH:$DIR/packs/"
+rsync -a -e "ssh -p $PORT" --ignore-existing --chmod=D755,F644 --info=progress2 "$SRC/packs/" "$SSH:$DIR/packs/"
 
 echo "3/4 Checking every pack on the server against the catalog…"
 python3 - "$SRC/catalog.json" <<'PY' | ssh "$SSH" "cd '$DIR' && sha256sum -c --quiet -"

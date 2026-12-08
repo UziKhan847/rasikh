@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math';
 
 import '../marks/marks_model.dart';
@@ -16,6 +17,9 @@ class MemoryServer {
     for (final c in Wire.collections) c: {},
   };
   final invites = <String, Map<String, dynamic>>{}; // code → {book, role, uses, max, expires}
+
+  /// Each account's own things: user id → key → row (private).
+  final state = <String, Map<String, StateRow>>{};
   final _events =
       StreamController<(String, String, Map<String, dynamic>)>.broadcast();
 
@@ -113,6 +117,7 @@ class MemorySyncBackend implements SyncBackend {
   Future<void> deleteAccount() async {
     final uid = _uid;
     server.users.remove(uid);
+    server.state.remove(uid);
     for (final b in server.books.keys.toList()) {
       if (server._owner(b, uid)) {
         _dropBook(b);
@@ -340,4 +345,29 @@ class MemorySyncBackend implements SyncBackend {
               !offline &&
               server._member(bookId, _account!.id))
           .map((e) => (e.$1, e.$3));
+
+  // ── the account's own things ──
+
+  @override
+  Future<List<StateRow>> pullState(String? since) async {
+    final rows = (server.state[_uid] ?? const <String, StateRow>{}).values
+        .where((r) => since == null || r.updated.compareTo(since) >= 0)
+        .toList()
+      ..sort((a, b) => a.updated.compareTo(b.updated));
+    return rows;
+  }
+
+  @override
+  Future<String> putState(String key, Map<String, dynamic> value, int clientUpdated) async {
+    final mine = server.state.putIfAbsent(_uid, () => {});
+    final cur = mine[key];
+    if (cur != null && clientUpdated < cur.clientUpdated) {
+      throw const SyncException(SyncError.stale);
+    }
+    final stamp = server._stamp();
+    // Stored as JSON would be: a copy, not the caller's map.
+    mine[key] = StateRow(key, jsonDecode(jsonEncode(value)) as Map<String, dynamic>,
+        clientUpdated, stamp);
+    return stamp;
+  }
 }

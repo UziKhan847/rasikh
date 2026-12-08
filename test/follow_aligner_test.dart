@@ -18,7 +18,7 @@ void main() {
       .cast<String>();
   final meta = (jsonDecode(File('assets/quran/meta.json').readAsStringSync()) as List)
       .cast<Map<String, dynamic>>();
-  final raw = <String>[], surahs = <int>[], refs = <String>[];
+  final raw = <String>[], surahs = <int>[], refs = <String>[], ayahs = <int>[];
   final firstOf = <String, int>{};
   var g = 0;
   for (final m in meta) {
@@ -28,12 +28,14 @@ void main() {
       for (var w = 0; w < toks.length - 1; w++) {
         raw.add(toks[w]);
         surahs.add(m['n'] as int);
+        ayahs.add(g - 1);
         refs.add('${m['n']}:$a:${w + 1}');
       }
     }
   }
   final bare = [for (final w in raw) FollowText.word(w)];
   final surahOf = Uint8List.fromList(surahs);
+  final ayahOf = Int32List.fromList(ayahs);
 
   test('every word comes down to letters the model writes', () {
     expect(bare.length, 77432);
@@ -190,6 +192,61 @@ void main() {
       b.update(h);
     }
     expect(b.heard, inInclusiveRange(page10.$1, page10.$2));
+  });
+
+  // Al-Qamar's refrains: وَلَقَدْ يَسَّرْنَا ٱلْقُرْءَانَ لِلذِّكْرِ فَهَلْ مِن مُّدَّكِرٍ
+  // (17, 22, 32, 40) and فَكَيْفَ كَانَ عَذَابِى وَنُذُرِ (16, 18, 21, 30).
+  group('a refrain a few āyāt on', () {
+    test('reciting through them, it never jumps ahead to the next one', () {
+      final a = FollowAligner(bare, surahOf, ayahOf: ayahOf);
+      final from = firstOf['54:15']!, to = firstOf['54:20']!;
+      a.setPosition(from);
+      for (final seed in [1, 2, 3, 4, 5]) {
+        a.setPosition(from);
+        for (final h in heard(from, to - from, seed: seed, garble: .3)) {
+          for (final e in a.update(h)) {
+            final w = switch (e) { FollowProgress(:final word) || FollowJump(:final word) => word, _ => -1 };
+            if (w >= 0) {
+              expect(w, lessThan(to + 2), reason: 'seed $seed: to ${refs[w]}');
+            }
+          }
+        }
+      }
+    });
+
+    test('one transcript of the refrain, lost for a moment: not taken to a later one', () {
+      final a = FollowAligner(bare, surahOf, ayahOf: ayahOf);
+      a.setPosition(firstOf['54:16']!);
+      // A hesitation, then the refrain (54:17's words, said once).
+      for (var i = 0; i < 8; i++) {
+        a.update(['طلب', 'دن', 'الطلب']);
+      }
+      final refrain = bare.sublist(firstOf['54:17']!, firstOf['54:18']!);
+      final events = a.update(refrain);
+      for (final e in events) {
+        if (e case FollowProgress(:final word) || FollowJump(:final word)) {
+          expect(refs[word], startsWith('54:17:'));
+        }
+      }
+    });
+
+    test('really reciting on from further ahead: followed, a second or two later', () {
+      final a = FollowAligner(bare, surahOf, ayahOf: ayahOf);
+      a.setPosition(firstOf['54:16']!);
+      for (final h in heard(firstOf['54:16']!, 4)) {
+        a.update(h);
+      }
+      final there = firstOf['54:27']!;
+      var n = 0;
+      for (final h in heard(there, 16, seed: 7)) {
+        a.update(h);
+        n++;
+        if (refs[a.heard].startsWith('54:27:') || refs[a.heard].startsWith('54:28:')) break;
+      }
+      expect(refs[a.heard], anyOf(startsWith('54:27:'), startsWith('54:28:')));
+      expect(n, greaterThanOrEqualTo(4), reason: 'not on the first transcripts');
+      expect(n, lessThan(30));
+    });
   });
 
   test('a transcript is aligned in well under a millisecond', () {

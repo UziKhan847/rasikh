@@ -235,9 +235,13 @@ class MarkStep implements UndoStep {
 class FluencyStep implements UndoStep {
   final FluencyStore store;
   final Map<String, FluencyMark?> before;
-  FluencyStep(this.store, this.before);
+
+  /// The book they were in.
+  final String? book;
+  FluencyStep(this.store, this.before, [String? book]) : book = book ?? store.bookId;
   @override
-  UndoStep? apply(BuildContext context) => FluencyStep(store, store.restoreSnapshot(before));
+  UndoStep? apply(BuildContext context) =>
+      FluencyStep(store, store.restoreSnapshot(before, book), book);
 }
 
 /// Marking-mode state shared by the muṣḥaf and the card reader: the open
@@ -285,6 +289,10 @@ class MarkingController extends ChangeNotifier {
     // At once: the profile's marks (one book, never named), a session of
     // their own opened quietly — saved to History when it ends.
     final book = store.ensureActiveBook(context.l10n.mkMe);
+    if (!book.myRole.canMark) {
+      showQToast(context, context.l10n.bkReadOnly(book.name));
+      return false;
+    }
     // Carried over from the other view: the same session, if it's still open.
     final carried = resumeNext == null ? null : store.session(book.id, resumeNext!);
     resumeNext = null;
@@ -362,7 +370,8 @@ class MarkingController extends ChangeNotifier {
   /// Shift and a drag: one mistake over every word from [a] to [b] (in
   /// either order, across āyāt). Shift and a click on any of them then
   /// steps its kind, as for one word.
-  void markSpan(BuildContext context, WordRef a, WordRef b) {
+  void markSpan(BuildContext context, WordRef a, WordRef b,
+      {MarkType type = MarkType.mistake, String comment = ''}) {
     final store = MarksScope.maybeOf(context);
     if (store == null || !store.ready) return;
     final bk = _active ? bookId : store.ensureActiveBook(context.l10n.mkMe).id;
@@ -370,9 +379,9 @@ class MarkingController extends ChangeNotifier {
     final forward = a.globalAyah < b.globalAyah ||
         (a.globalAyah == b.globalAyah && a.word0 <= b.word0);
     final (from, to) = forward ? (a, b) : (b, a);
-    final op = store.addMark(bk, from, MarkType.mistake,
-        sessionId: _active ? sessionId : null, to: to);
-    _record(SettingsScope.of(context), from, op, MarkType.mistake);
+    final op = store.addMark(bk, from, type,
+        sessionId: _active ? sessionId : null, to: to, comment: comment);
+    _record(SettingsScope.of(context), from, op, type);
     noteRange(from.globalAyah, to.globalAyah);
   }
 
@@ -444,6 +453,19 @@ class MarkingController extends ChangeNotifier {
       }
     }
     stop();
+  }
+
+  /// Marks in [id] from here on: the session so far is closed as [end] would,
+  /// and another opened there.
+  Future<void> switchBook(BuildContext context, String id) async {
+    final store = MarksScope.maybeOf(context);
+    if (store == null || store.book(id) == null) return;
+    final b = bookId, sid = sessionId;
+    final script = b == null || sid == null ? null : store.session(b, sid)?.script;
+    final on = _active;
+    if (on) await end(context);
+    store.setActiveBook(id);
+    if (on && context.mounted && store.book(id)!.myRole.canMark) await start(context, script: script ?? 'uthmani');
   }
 
   /// Leaves marking mode without the summary (the session stays open and

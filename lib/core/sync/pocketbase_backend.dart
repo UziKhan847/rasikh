@@ -71,7 +71,13 @@ class PocketBaseSyncBackend implements SyncBackend {
         return SyncError.forbidden;
       case 409:
         return SyncError.stale;
+      // Too many requests, too slow: not the request's fault, try it later.
+      case 408:
+      case 429:
+        return SyncError.network;
     }
+    // The server (or what's in front of it) failing: the same.
+    if (e.statusCode >= 500) return SyncError.network;
     final data = e.response['data'];
     if (data is Map && data['username'] is Map) {
       final code = (data['username'] as Map)['code'];
@@ -89,8 +95,9 @@ class PocketBaseSyncBackend implements SyncBackend {
     try {
       await _users.authRefresh();
     } on ClientException catch (e) {
-      // Offline: keep the saved session; anything else means it's gone.
-      if (e.statusCode != 0) _pb.authStore.clear();
+      // Only the server saying so means the session's gone: offline, or the
+      // server failing for a moment, it's kept.
+      if (e.statusCode == 401) _pb.authStore.clear();
     }
     return account;
   }
@@ -190,8 +197,9 @@ class PocketBaseSyncBackend implements SyncBackend {
           )
       ], const []);
     } on ClientException catch (e) {
-      if (e.statusCode == 0 || e.statusCode == 401) {
-        throw SyncException(_errorOf(e));
+      final err = _errorOf(e);
+      if (err == SyncError.network || err == SyncError.auth) {
+        throw SyncException(err);
       }
     }
     final ok = <(String, String)>[];
@@ -311,6 +319,69 @@ class PocketBaseSyncBackend implements SyncBackend {
     );
     return ctl.stream;
   }
+
+  // ── the account's own things ──
+
+  /// Each key's record id here, once seen (an update needs it).
+  final _stateIds = <String, String>{};
+
+  @override
+  Future<List<StateRow>> pullState(String? since) => _call(() async {
+        final me = account?.id;
+        if (me == null) throw const SyncException(SyncError.auth);
+        final list = await _pb.collection('profile_state').getFullList(
+            batch: 200,
+            sort: 'updated',
+            filter: _pb.filter(
+                since == null ? 'owner = {:me}' : 'owner = {:me} && updated >= {:since}',
+                {'me': me, 'since': ?since}));
+        return [
+          for (final r in list)
+            () {
+              _stateIds[r.getStringValue('key')] = r.id;
+              final v = r.get<dynamic>('value');
+              return StateRow(
+                r.getStringValue('key'),
+                v is Map ? v.cast<String, dynamic>() : const {},
+                r.getIntValue('client_updated'),
+                r.getStringValue('updated'),
+              );
+            }(),
+        ];
+      });
+
+  @override
+  Future<String> putState(String key, Map<String, dynamic> value, int clientUpdated) =>
+      _call(() async {
+        final me = account?.id;
+        if (me == null) throw const SyncException(SyncError.auth);
+        final c = _pb.collection('profile_state');
+        final body = {'value': value, 'client_updated': clientUpdated};
+        var id = _stateIds[key];
+        if (id == null) {
+          try {
+            id = (await c.getFirstListItem(
+                    _pb.filter('owner = {:me} && key = {:key}', {'me': me, 'key': key})))
+                .id;
+          } on ClientException catch (e) {
+            if (e.statusCode != 404) rethrow;
+          }
+        }
+        RecordModel r;
+        if (id == null) {
+          try {
+            r = await c.create(body: {...body, 'owner': me, 'key': key});
+          } on ClientException catch (e) {
+            // Made a moment ago on another device (the key is unique): stale.
+            if (e.statusCode == 400) throw const SyncException(SyncError.stale);
+            rethrow;
+          }
+        } else {
+          r = await c.update(id, body: body);
+        }
+        _stateIds[key] = r.id;
+        return r.getStringValue('updated');
+      });
 }
 
 /// The backend for [server] (none: no server), signed in as the profile

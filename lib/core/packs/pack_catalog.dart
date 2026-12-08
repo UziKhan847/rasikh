@@ -33,6 +33,11 @@ class PackEntry {
   /// What it takes once unpacked.
   final int unpacked;
 
+  /// The oldest version of this edition still fine to keep (0: any): one
+  /// below it is wrong somewhere (a missing word…), and its update is
+  /// asked for firmly, not just offered.
+  final int min;
+
   const PackEntry({
     required this.edition,
     required this.tier,
@@ -41,6 +46,7 @@ class PackEntry {
     required this.bytes,
     required this.sha256,
     required this.unpacked,
+    this.min = 0,
   });
 
   static final _sha = RegExp(r'^[0-9a-f]{64}$');
@@ -58,6 +64,7 @@ class PackEntry {
       bytes: j['bytes'] is int ? j['bytes'] as int : 0,
       sha256: j['sha256'] is String ? j['sha256'] as String : '',
       unpacked: j['unpacked'] is int ? j['unpacked'] as int : 0,
+      min: j['min'] is int ? j['min'] as int : 0,
     );
     final ok = RegExp(r'^[a-z]+$').hasMatch(e.edition) &&
         (e.tier == 'high' || e.tier == 'low') &&
@@ -65,6 +72,8 @@ class PackEntry {
         _file.hasMatch(e.file) &&
         e.bytes > 0 &&
         e.bytes < 2 * 1024 * 1024 * 1024 &&
+        e.min >= 0 &&
+        e.min <= e.version &&
         _sha.hasMatch(e.sha256);
     return ok ? e : null;
   }
@@ -86,8 +95,7 @@ class PackCatalogRefused implements Exception {
 /// [kPacksPublicKey]) — and never one older than the newest seen (a server
 /// handing back an old catalog can't bring back an old, fixed pack).
 abstract final class PackCatalog {
-  static bool get configured =>
-      kPacksBaseUrl.startsWith('https://') && !kPacksPublicKey.startsWith('REPLACE');
+  static bool get configured => base.startsWith('https://') && !_key.startsWith('REPLACE');
 
   /// Tests: the client, the address and the key used.
   @visibleForTesting

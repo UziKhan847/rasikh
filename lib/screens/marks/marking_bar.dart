@@ -8,6 +8,7 @@ import '../../core/theme.dart';
 import '../../ui/app_icons.dart';
 import '../../ui/kit.dart';
 import '../../ui/mark_style.dart';
+import 'books_screen.dart';
 import 'marking.dart';
 
 /// Desktop mode's pens, in the order of their keys (1 to 5).
@@ -134,6 +135,14 @@ class MarkingBar extends StatelessWidget {
                     size: 14, weight: FontWeight.w700, color: accent)),
           ),
         ]);
+        // The book these marks go in, and a way to another.
+        Widget book(double maxWidth) => MarkBookChip(
+              bookId: controller.bookId,
+              ink: ink,
+              line: line,
+              maxWidth: maxWidth,
+              onPick: (id) => controller.switchBook(context, id),
+            );
         final caption = Text.rich(
           TextSpan(children: [
             if (title.isNotEmpty)
@@ -160,6 +169,8 @@ class MarkingBar extends StatelessWidget {
                   child: Icon(AppIcons.info, size: 20, color: sub),
                 ),
               ),
+              book(110),
+              const SizedBox(width: 6),
               Directionality(textDirection: TextDirection.ltr, child: cycle),
               const SizedBox(width: 4),
               actions,
@@ -169,6 +180,8 @@ class MarkingBar extends StatelessWidget {
         if (axis == Axis.vertical) {
           // Down the side: mistake at the top, each next step under it.
           return Column(mainAxisSize: MainAxisSize.min, children: [
+            book(96),
+            const SizedBox(height: 8),
             caption,
             const SizedBox(height: 10),
             for (final (i, t) in steps.indexed) ...[
@@ -207,6 +220,8 @@ class MarkingBar extends StatelessWidget {
           ]);
         }
         final body = Column(mainAxisSize: MainAxisSize.min, children: [
+          book(200),
+          const SizedBox(height: 4),
           caption,
           const SizedBox(height: 4),
           FittedBox(

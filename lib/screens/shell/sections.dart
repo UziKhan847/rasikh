@@ -5,7 +5,7 @@ import '../../core/l10n.dart';
 import '../../ui/app_icons.dart';
 import '../../ui/kit.dart';
 import '../marks/history_screen.dart';
-import '../profiles_sheet.dart';
+import '../account_menu.dart';
 import '../settings_screen.dart';
 import '../../ui/adaptive_sheet.dart';
 import 'app_shell.dart' show AppSection, openMushaf;
@@ -44,7 +44,7 @@ class SettingsButton extends StatelessWidget {
         message: context.l10n.settings,
         triggerMode: TooltipTriggerMode.manual,
         child: GestureDetector(
-          onLongPress: () => showProfilesSheet(context),
+          onLongPress: () => showAccountScreen(context),
           child: QIconButton(
             icon: AppIcons.settings,
             size: size,

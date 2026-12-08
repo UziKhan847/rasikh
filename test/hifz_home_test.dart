@@ -117,7 +117,7 @@ void main() {
     expect(find.text('Tap a circle to start; hold it for options'), findsOneWidget);
     await fan(tester);
     expect(find.byTooltip('Index'), findsOneWidget, reason: 'in the row, not the fan');
-    for (final t in ['View', 'Arabic script: New Madani', 'Theme', 'Zoom',
+    for (final t in ['View', 'Arabic script: Madani 1422', 'Theme', 'Zoom',
         'Export', 'History', 'Settings']) {
       expect(find.byTooltip(t), findsOneWidget, reason: t);
     }
@@ -137,7 +137,7 @@ void main() {
     await pump(tester, s, p, m);
     await fan(tester);
     expect(find.byTooltip('Two pages'), findsNothing, reason: 'portrait: no pages button');
-    await tester.tap(find.byTooltip('Arabic script: New Madani'));
+    await tester.tap(find.byTooltip('Arabic script: Madani 1422'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Indo-Pak').first);
     await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 300)));

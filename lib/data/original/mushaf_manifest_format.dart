@@ -1,4 +1,8 @@
-// Shared constants for the mushaf binary manifest (MUSF version 2).
+// Shared constants for the mushaf binary manifest (MUSF versions 2 and 3).
+//
+// Version 3 = version 2 + one byte per page sprite: its LAYER (0 black ink,
+// 1..8 a tajwīd rule, 9..11 the sūrah header's green, gold and labels).
+// Readers accept both.
 //
 // One file per quality tier: <tier>/mushaf_manifest.bin. It describes
 //   * the SHARED atlas (<tier>/shared.webp): shapes that repeat across the
@@ -27,7 +31,9 @@
 //
 //   SHARED TABLE — sharedCount x 12
 //      +0 u16 sprX  +2 u16 sprY  +4 u16 W  +6 u16 H
-//      +8 u8 kind (0 border, 1 basmala, 2 surahWord, 3 ayahFrame, 4 digit)
+//      +8 u8 kind (0 border, 1 basmala, 2 surahWord, 3 ayahFrame, 4 digit,
+//                  5 hizb ۞, 6 sajdah sign, 7 a whole āyah number,
+//                  8 a piece of the page's frame or a rule)
 //      +9 u8 value (the digit for kind 4, else 0)   +10 u16 reserved
 //
 //   PAGE TABLE — pageCount x 24
@@ -36,8 +42,11 @@
 //      +12 u16 pageWidth     +14 u16 pageHeight   (px at this tier's scale)
 //      +16 u32 firstInstance +20 u16 instanceCount +22 u16 reserved
 //
-//   RECORDS — recordCount x 16   (same as v1; drawn 1:1)
+//   RECORDS — recordCount x 16 (v2) or x 18 (v3); drawn 1:1
 //      +0 u32 id  +4 u16 L  +6 u16 T  +8 u16 W  +10 u16 H  +12 u16 sprX  +14 u16 sprY
+//      v3 only: +16 u8 layer  +17 u8 group (flag bit4; else reserved, 0)
+//   An element with tajwīd colours is several records with the same id: its
+//   black part (layer 0, if it has one) and one part per colour, after it.
 //
 //   INSTANCES — instanceCount x 12
 //      +0  u32 id       packed id of the element this belongs to (an ayah
@@ -51,17 +60,21 @@
 import 'dart:typed_data';
 
 const int kMushafManifestMagic = 0x4D555346; // 'MUSF'
-const int kMushafManifestVersion = 2;
+/// The versions read.
+const Set<int> kMushafManifestVersions = {2, 3};
 
 const int kHeaderSize = 32;
 const int kSharedEntrySize = 12;
 const int kPageEntrySize = 24;
-const int kRecordSize = 16;
+const int kRecordSize = 16; // v2
+const int kRecordSizeV3 = 18; // + layer + reserved
 const int kInstanceSize = 12;
 
 const int kFlagHasIds = 1 << 0;
 const int kFlagHasPageSize = 1 << 1;
 const int kFlagHasShared = 1 << 2;
+const int kFlagHasLayers = 1 << 3; // v3
+const int kFlagHasGroups = 1 << 4; // v3: whole pages, each record's group
 
 const double kInstanceScaleOne = 32768;
 const double kInstancePosUnits = 4;
@@ -69,4 +82,37 @@ const double kInstancePosUnits = 4;
 const Endian kMushafManifestEndian = Endian.little;
 
 /// What a shared sprite is.
-enum SharedKind { border, basmala, surahWord, ayahFrame, digit }
+/// [ayahNumber]: a whole āyah number in its circle (the Indo-Pak print's,
+/// handwritten); [pageFrame]: a piece of a whole page's frame, or a rule
+/// between two lines (shown only with the page's margins).
+enum SharedKind { border, basmala, surahWord, ayahFrame, digit, hizb, sajdah, ayahNumber, pageFrame }
+
+/// A page sprite's layer (v3; v2's are all [ink]).
+abstract final class SpriteLayer {
+  static const ink = 0;
+
+  /// 1..8: the tajwīd rules, in [kPrintTajwidColours]' order.
+  static const firstRule = 1, lastRule = 8;
+  static const headerGreen = 9, headerGold = 10, headerLabel = 11;
+}
+
+/// A page sprite's part of the page (sets with [kFlagHasGroups]; the others
+/// are all [text]). Drawn in the order border, surah, text, margin, header,
+/// footer, as stored.
+abstract final class PageGroup {
+  /// Words, āyah ends, waqf and rukūʿ signs in the lines.
+  static const text = 0;
+
+  /// The sūrah banner, its name and the basmala, in the lines.
+  static const surah = 1;
+
+  /// Margin notes, rukūʿ, juzʼ and quarter words, sajdah marks.
+  static const margin = 2;
+  static const header = 3, footer = 4;
+
+  /// The frame, its rules between the lines, decoration.
+  static const border = 5;
+
+  /// In the lines: what's shown without the margins.
+  static bool inLines(int g) => g == text || g == surah;
+}

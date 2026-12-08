@@ -36,5 +36,14 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
 if not os.path.isfile(os.path.join(ROOT, 'index.html')):
     sys.exit('No build/web: run  flutter build web --wasm --release  first.')
-print(f'Serving {os.path.normpath(ROOT)} at http://localhost:{PORT} (Ctrl+C stops)')
-http.server.ThreadingHTTPServer(('127.0.0.1', PORT), Handler).serve_forever()
+# The port asked for, or (taken by something else) the next free one.
+for port in range(PORT, PORT + 20):
+    try:
+        server = http.server.ThreadingHTTPServer(('127.0.0.1', port), Handler)
+        break
+    except OSError:
+        continue
+else:
+    sys.exit(f'Ports {PORT}–{PORT + 19} are all taken: pass another, e.g. serve.py 9000')
+print(f'Serving {os.path.normpath(ROOT)} at http://localhost:{port} (Ctrl+C stops)')
+server.serve_forever()

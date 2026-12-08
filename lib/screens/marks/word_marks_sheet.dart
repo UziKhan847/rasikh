@@ -117,7 +117,7 @@ class WordMarksPanel extends StatelessWidget {
       onLink ?? (HomeLink.ready ? (m) => HomeLink.link(context, m) : null);
 
   Future<void> _add(BuildContext context, MarksStore store, MarkType t) async {
-    final book = store.ensureActiveBook(context.l10n.mkYou);
+    final book = store.ensureActiveBook(context.l10n.mkMe);
     if (t == MarkType.note) {
       final text = await askText(context,
           title: context.l10n.mkNote, comment: true, word: ref, markType: t);

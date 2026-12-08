@@ -1,7 +1,9 @@
+import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:share_plus/share_plus.dart';
 
+import '../../core/accounts.dart';
 import '../../core/l10n.dart';
 import '../../core/marks/marks_model.dart';
 import '../../core/marks/marks_store.dart';
@@ -13,6 +15,9 @@ import '../../core/sync/sync_engine.dart';
 import '../../core/theme.dart';
 import '../../ui/app_icons.dart';
 import '../../ui/kit.dart';
+import '../account_menu.dart';
+import 'book_files.dart';
+import 'books_screen.dart';
 import 'marking.dart';
 import '../../ui/overlay_screen.dart';
 
@@ -76,7 +81,6 @@ class SyncSection extends StatelessWidget {
         ],
       );
     }
-    final book = store.activeBook;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -89,58 +93,11 @@ class SyncSection extends StatelessWidget {
         ),
         QGroup(
           children: [
-            if (book != null && !book.synced && book.myRole == BookRole.owner)
-              QRow(
-                title: context.l10n.mkShareStudent,
-                subtitle: context.l10n.mkShareStudentSub,
-                leading: Icon(AppIcons.cloud, color: p.ink3),
-                control: QOutlineButton(
-                  context.l10n.mkShareBtn,
-                  key: const ValueKey('share-student'),
-                  onTap: () => _shareWithStudent(context, sync, book.id),
-                ),
-              ),
-            if (book != null &&
-                book.synced &&
-                book.myRole == BookRole.owner) ...[
-              QRow(
-                title: context.l10n.mkInviteListener,
-                leading: Icon(AppIcons.link, color: p.ink3),
-                chevron: true,
-                onTap: () => _invite(context, sync, book.id, BookRole.listener),
-              ),
-              QRow(
-                title: context.l10n.mkInviteChecker,
-                leading: Icon(AppIcons.link, color: p.ink3),
-                chevron: true,
-                onTap: () => _invite(context, sync, book.id, BookRole.checker),
-              ),
-            ],
-            if (book != null && book.synced)
-              QRow(
-                title: context.l10n.mkMembers,
-                leading: Icon(AppIcons.group, color: p.ink3),
-                chevron: true,
-                onTap: () =>
-                    showOverlayScreen(context, _MembersScreen(bookId: book.id)),
-              ),
             QRow(
               title: context.l10n.mkJoinBook,
               leading: Icon(AppIcons.add, color: p.ink3),
               chevron: true,
-              onTap: () async {
-                final code = await askText(
-                  context,
-                  title: context.l10n.mkJoinBook,
-                  hint: context.l10n.mkJoinCodeHint,
-                );
-                if (code == null || code.trim().isEmpty || !context.mounted) return;
-                await _guard(
-                  context,
-                  () => sync.join(code.trim()),
-                  codeError: true,
-                );
-              },
+              onTap: () => joinBook(context, sync),
             ),
             QRow(
               title: context.l10n.mkSignedInAs(acct.username),
@@ -164,80 +121,91 @@ class SyncSection extends StatelessWidget {
             : context.l10n.mkSyncedAt(TimeOfDay.fromDateTime(s.lastSync!)
                 .format(context)),
       };
+}
 
-  /// In one go: what they may do, the book synced, and their code.
-  Future<void> _shareWithStudent(
-      BuildContext context, SyncEngine sync, String bookId) async {
-    final l = context.l10n;
-    final role = await showDialog<BookRole>(
+/// In one go: what they may do, the book synced, and their code.
+Future<void> shareBook(
+    BuildContext context, SyncEngine sync, String bookId) async {
+  final l = context.l10n;
+  final role = await showDialog<BookRole>(
+    context: context,
+    builder: (d) => SimpleDialog(
+      title: Text(l.mkShareStudent),
+      children: [
+        for (final (r, title, sub) in [
+          (BookRole.checker, l.mkRoleChecker, l.mkRoleCheckerSub),
+          (BookRole.listener, l.mkRoleListener, l.mkRoleListenerSub),
+        ])
+          SimpleDialogOption(
+            key: ValueKey('share-${r.name}'),
+            onPressed: () => Navigator.pop(d, r),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(title, style: uiStyle(d, size: 15, weight: FontWeight.w600)),
+              Text(sub, style: uiStyle(d, size: 13, color: pal(d).ink3)),
+            ]),
+          ),
+      ],
+    ),
+  );
+  if (role == null || !context.mounted) return;
+  var ok = false;
+  await _guard(context, () async {
+    await sync.enableSync(bookId);
+    ok = sync.store.book(bookId)?.synced ?? false;
+  });
+  if (ok && context.mounted) await _invite(context, sync, bookId, role);
+}
+
+Future<void> _invite(BuildContext context, SyncEngine sync, String bookId,
+    BookRole role) async {
+  try {
+    final inv = await sync.invite(bookId, role);
+    if (!context.mounted) return;
+    final code = '${inv.code.substring(0, 4)}-${inv.code.substring(4)}';
+    await showDialog<void>(
       context: context,
-      builder: (d) => SimpleDialog(
-        title: Text(l.mkShareStudent),
-        children: [
-          for (final (r, title, sub) in [
-            (BookRole.checker, l.mkRoleChecker, l.mkRoleCheckerSub),
-            (BookRole.listener, l.mkRoleListener, l.mkRoleListenerSub),
-          ])
-            SimpleDialogOption(
-              key: ValueKey('share-${r.name}'),
-              onPressed: () => Navigator.pop(d, r),
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(title, style: uiStyle(d, size: 15, weight: FontWeight.w600)),
-                Text(sub, style: uiStyle(d, size: 13, color: pal(d).ink3)),
-              ]),
-            ),
+      builder: (d) => AlertDialog(
+        title: Text(d.l10n.mkInviteCode),
+        content: Column(mainAxisSize: MainAxisSize.min, children: [
+          SelectableText(code,
+              style: displayStyle(d, size: 34)
+                  .copyWith(letterSpacing: 3)),
+          const SizedBox(height: 10),
+          Text(d.l10n.mkInviteCodeSub,
+              textAlign: TextAlign.center,
+              style: uiStyle(d, size: 13, color: pal(d).ink3)),
+        ]),
+        actions: [
+          TextButton(
+              onPressed: () {
+                Clipboard.setData(ClipboardData(text: inv.code));
+                showQToast(context, context.l10n.mkCopied);
+              },
+              child: Text(MaterialLocalizations.of(d).copyButtonLabel)),
+          TextButton(
+              onPressed: () => SharePlus.instance.share(ShareParams(
+                  text: d.l10n.mkInviteShareText(code))),
+              child: Text(d.l10n.mkShareBtn)),
+          TextButton(
+              onPressed: () => Navigator.pop(d),
+              child: Text(MaterialLocalizations.of(d).okButtonLabel)),
         ],
       ),
     );
-    if (role == null || !context.mounted) return;
-    var ok = false;
-    await _guard(context, () async {
-      await sync.enableSync(bookId);
-      ok = sync.store.book(bookId)?.synced ?? false;
-    });
-    if (ok && context.mounted) await _invite(context, sync, bookId, role);
+  } catch (e) {
+    if (context.mounted) showQToast(context, syncErrorText(context, e));
   }
+}
 
-  Future<void> _invite(BuildContext context, SyncEngine sync, String bookId,
-      BookRole role) async {
-    try {
-      final inv = await sync.invite(bookId, role);
-      if (!context.mounted) return;
-      final code = '${inv.code.substring(0, 4)}-${inv.code.substring(4)}';
-      await showDialog<void>(
-        context: context,
-        builder: (d) => AlertDialog(
-          title: Text(d.l10n.mkInviteCode),
-          content: Column(mainAxisSize: MainAxisSize.min, children: [
-            SelectableText(code,
-                style: displayStyle(d, size: 34)
-                    .copyWith(letterSpacing: 3)),
-            const SizedBox(height: 10),
-            Text(d.l10n.mkInviteCodeSub,
-                textAlign: TextAlign.center,
-                style: uiStyle(d, size: 13, color: pal(d).ink3)),
-          ]),
-          actions: [
-            TextButton(
-                onPressed: () {
-                  Clipboard.setData(ClipboardData(text: inv.code));
-                  showQToast(context, context.l10n.mkCopied);
-                },
-                child: Text(MaterialLocalizations.of(d).copyButtonLabel)),
-            TextButton(
-                onPressed: () => SharePlus.instance.share(ShareParams(
-                    text: d.l10n.mkInviteShareText(code))),
-                child: Text(d.l10n.mkShareBtn)),
-            TextButton(
-                onPressed: () => Navigator.pop(d),
-                child: Text(MaterialLocalizations.of(d).okButtonLabel)),
-          ],
-        ),
-      );
-    } catch (e) {
-      if (context.mounted) showQToast(context, syncErrorText(context, e));
-    }
-  }
+/// Joins a book by its code; its marks come at once.
+Future<void> joinBook(BuildContext context, SyncEngine sync) async {
+  final code = await askText(
+    context,
+    title: context.l10n.mkJoinBook,
+    hint: context.l10n.mkJoinCodeHint,
+  );
+  if (code == null || code.trim().isEmpty || !context.mounted) return;
+  await _guard(context, () => sync.join(code.trim()), codeError: true);
 }
 
 Future<void> _guard(BuildContext context, Future<void> Function() f,
@@ -281,11 +249,13 @@ class _AccountFormState extends State<_AccountForm> {
   final _server = TextEditingController();
   final _user = TextEditingController();
   final _pass = TextEditingController();
+  final _pass2 = TextEditingController();
   final _name = TextEditingController();
   final _email = TextEditingController();
   bool _busy = false;
   String? _error;
   bool _showServer = false;
+  bool _showPass = false;
 
   @override
   void didChangeDependencies() {
@@ -300,16 +270,16 @@ class _AccountFormState extends State<_AccountForm> {
 
   @override
   void dispose() {
-    for (final c in [_server, _user, _pass, _name, _email]) {
+    for (final c in [_server, _user, _pass, _pass2, _name, _email]) {
       c.dispose();
     }
     super.dispose();
   }
 
   Future<void> _submit() async {
-    final sync = SyncScope.maybeOf(context);
+    final accounts = Accounts.of(context);
     final s = SettingsScope.of(context);
-    if (sync == null) return;
+    if (accounts == null || _busy) return;
     final user = _user.text.trim().toLowerCase();
     if (!RegExp(r'^[a-z0-9_.-]{3,32}$').hasMatch(user)) {
       setState(() => _error = context.l10n.mkUsernameRule);
@@ -317,6 +287,10 @@ class _AccountFormState extends State<_AccountForm> {
     }
     if (_pass.text.length < 8) {
       setState(() => _error = context.l10n.mkPasswordShort);
+      return;
+    }
+    if (_signUp && _pass2.text != _pass.text) {
+      setState(() => _error = context.l10n.mkPasswordMismatch);
       return;
     }
     var server = _server.text.trim();
@@ -335,19 +309,25 @@ class _AccountFormState extends State<_AccountForm> {
       _error = null;
     });
     try {
-      if (server != s.syncServer) {
-        s.update(() => s.syncServer = server);
-        await sync.replaceBackend(await PocketBaseSyncBackend.create(server,
-            authKey: ProfileScope.maybeOf(context)?.syncAuthKey ??
-                PocketBaseSyncBackend.authKeyFor('')));
+      if (server != s.syncServer) s.update(() => s.syncServer = server);
+      final pending = _signUp
+          ? await accounts.signUp(user, _pass.text,
+              displayName: _name.text, email: _email.text)
+          : await accounts.signIn(user, _pass.text);
+      if (!mounted) return;
+      final nav = Navigator.of(context, rootNavigator: true);
+      var what = OfflineMarks.keep;
+      String? name;
+      if (accounts.offlineBooks.isNotEmpty) {
+        final a = await _askOffline(context, accounts, created: _signUp);
+        if (a == null) {
+          await accounts.cancel(pending);
+          return;
+        }
+        (what, name) = a;
       }
-      if (_signUp) {
-        await sync.signUp(user, _pass.text,
-            displayName: _name.text, email: _email.text);
-      } else {
-        await sync.signIn(user, _pass.text);
-      }
-      if (mounted) Navigator.pop(context);
+      await accounts.finish(pending, offline: what, name: name);
+      nav.popUntil((r) => r.isFirst);
     } catch (e) {
       if (mounted) setState(() => _error = syncErrorText(context, e));
     } finally {
@@ -355,14 +335,50 @@ class _AccountFormState extends State<_AccountForm> {
     }
   }
 
+  /// None on Android (null turns autofill off): a password manager's pop-up
+  /// closes at the first letter, and Android then closes the keyboard with it,
+  /// as Flutter's view never says it is a text editor (onCheckIsTextEditor).
+  List<String>? _hints(String hint) =>
+      defaultTargetPlatform == TargetPlatform.android ? null : [hint];
+
+  /// A password, with the eye that shows or hides it (both fields at once).
+  Widget _passwordField(TextEditingController c, String label,
+      {String? helper}) {
+    return TextField(
+      controller: c,
+      obscureText: !_showPass,
+      autocorrect: false,
+      enableSuggestions: false,
+      keyboardType: TextInputType.visiblePassword,
+      autofillHints: _hints(
+          _signUp ? AutofillHints.newPassword : AutofillHints.password),
+      decoration: InputDecoration(
+        labelText: label,
+        helperText: helper,
+        suffixIcon: Padding(
+          padding: const EdgeInsetsDirectional.only(end: 6),
+          child: IconButton(
+            tooltip: _showPass
+                ? context.l10n.mkPasswordHide
+                : context.l10n.mkPasswordShow,
+            icon: Icon(_showPass ? AppIcons.eyeOff : AppIcons.eye, size: 20),
+            onPressed: () => setState(() => _showPass = !_showPass),
+          ),
+        ),
+      ),
+      onSubmitted: (_) => _submit(),
+    );
+  }
+
   Future<void> _forgot() async {
-    final sync = SyncScope.maybeOf(context);
+    final accounts = Accounts.of(context);
     final email = await askText(context,
         title: context.l10n.mkForgotPassword,
-        hint: context.l10n.mkRecoveryEmail);
-    if (sync == null || email == null || email.trim().isEmpty) return;
+        hint: context.l10n.mkEmail);
+    if (accounts == null || email == null || email.trim().isEmpty) return;
     try {
-      await sync.backend.requestPasswordReset(email.trim());
+      await (await accounts.backendFor(PocketBaseSyncBackend.authKeyFor('@new')))
+          .requestPasswordReset(email.trim());
     } catch (_) {
       // Same answer either way: don't reveal which emails have accounts.
     }
@@ -387,6 +403,7 @@ class _AccountFormState extends State<_AccountForm> {
               if (_showServer) ...[
                 TextField(
                   controller: _server,
+                  autofillHints: _hints(AutofillHints.url),
                   keyboardType: TextInputType.url,
                   autocorrect: false,
                   decoration: InputDecoration(
@@ -398,27 +415,21 @@ class _AccountFormState extends State<_AccountForm> {
               TextField(
                 controller: _user,
                 autocorrect: false,
-                autofillHints: const [AutofillHints.username],
+                autofillHints: _hints(AutofillHints.username),
                 decoration: InputDecoration(
                     labelText: context.l10n.mkUsername,
                     helperText: _signUp ? context.l10n.mkUsernameRule : null),
               ),
               const SizedBox(height: 10),
-              TextField(
-                controller: _pass,
-                obscureText: true,
-                autofillHints: [
-                  _signUp ? AutofillHints.newPassword : AutofillHints.password
-                ],
-                decoration: InputDecoration(
-                    labelText: context.l10n.mkPassword,
-                    helperText: _signUp ? context.l10n.mkPasswordShort : null),
-                onSubmitted: (_) => _submit(),
-              ),
+              _passwordField(_pass, context.l10n.mkPassword,
+                  helper: _signUp ? context.l10n.mkPasswordShort : null),
               if (_signUp) ...[
+                const SizedBox(height: 10),
+                _passwordField(_pass2, context.l10n.mkPasswordRepeat),
                 const SizedBox(height: 10),
                 TextField(
                   controller: _name,
+                  autofillHints: _hints(AutofillHints.name),
                   textCapitalization: TextCapitalization.words,
                   decoration:
                       InputDecoration(labelText: context.l10n.mkDisplayName),
@@ -427,7 +438,7 @@ class _AccountFormState extends State<_AccountForm> {
                 TextField(
                   controller: _email,
                   keyboardType: TextInputType.emailAddress,
-                  autofillHints: const [AutofillHints.email],
+                  autofillHints: _hints(AutofillHints.email),
                   decoration: InputDecoration(
                       labelText: context.l10n.mkRecoveryEmail,
                       helperText: context.l10n.mkRecoveryEmailHint,
@@ -473,18 +484,112 @@ class _AccountFormState extends State<_AccountForm> {
   }
 }
 
-/// Settings → Account & sync.
+/// What to do with the marks made without an account (null: don't sign in).
+Future<(OfflineMarks, String?)?> _askOffline(BuildContext context, Accounts accounts,
+    {required bool created}) async {
+  final books = accounts.offlineBooks;
+  final single = books.length == 1;
+  final name = TextEditingController(text: single ? books.first.name : '');
+  while (true) {
+    final pick = await showDialog<String>(
+      context: context,
+      barrierDismissible: false,
+      builder: (d) {
+        final l = d.l10n;
+        Widget choice(String v, String title, [String? sub, Color? color]) => ListTile(
+              key: ValueKey('offline-$v'),
+              contentPadding: EdgeInsets.zero,
+              title: Text(title, style: uiStyle(d, size: 15, weight: FontWeight.w600, color: color)),
+              subtitle: sub == null ? null : Text(sub, style: uiStyle(d, size: 13, color: pal(d).ink3)),
+              onTap: () => Navigator.pop(d, v),
+            );
+        return AlertDialog(
+          title: Text(created ? l.acMoveTitle : l.acFoundTitle),
+          scrollable: true,
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (!created) Text(l.acFoundSub),
+              const SizedBox(height: 8),
+              for (final b in books)
+                Text('${b.name} · ${l.bkMarksN(accounts.marks.markCount(b.id))}',
+                    style: uiStyle(d, size: 13, color: pal(d).ink3)),
+              if (single) ...[
+                const SizedBox(height: 10),
+                TextField(
+                    controller: name,
+                    maxLength: 120,
+                    textCapitalization: TextCapitalization.sentences,
+                    decoration: InputDecoration(labelText: l.acBookName)),
+              ],
+              if (!created) ...[
+                choice('add', l.acAddBook),
+                choice('backup', l.acBackupReplace),
+                choice('replace', l.acReplace, l.acReplaceSub, pal(d).red),
+              ],
+            ],
+          ),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(d, created ? 'keep' : null),
+                child: Text(created ? l.acNotNow : l.cancel)),
+            if (created)
+              TextButton(
+                  key: const ValueKey('offline-add'),
+                  onPressed: () => Navigator.pop(d, 'add'),
+                  child: Text(l.acMove)),
+          ],
+        );
+      },
+    );
+    if (pick == null || !context.mounted) return null;
+    switch (pick) {
+      case 'keep':
+        return (OfflineMarks.keep, null);
+      case 'add':
+        final n = name.text.trim();
+        return (OfflineMarks.add, n.isEmpty ? null : n);
+      case 'backup':
+        // Not kept after all: ask again.
+        if (await exportBooks(context, accounts.marks, name: 'rasikh-backup')) {
+          return (OfflineMarks.discard, null);
+        }
+      case 'replace':
+        final l = context.l10n;
+        if (await confirmAsk(context, l.acReplaceQ, yes: l.acReplace)) {
+          return (OfflineMarks.discard, null);
+        }
+    }
+    if (!context.mounted) return null;
+  }
+}
+
+/// The account: who's signed in, syncing, the other accounts on this device.
 class AccountScreen extends StatelessWidget {
   const AccountScreen({super.key});
 
   @override
   Widget build(BuildContext context) {
+    final l = context.l10n;
     final sync = SyncScope.maybeOf(context);
+    final profiles = ProfileScope.maybeOf(context);
     final p = pal(context);
     final acct = sync?.account;
     final server = SettingsScope.of(context).syncServer;
-    return QScreen(title: context.l10n.mkAccountSync, children: [
-      if (sync == null || acct == null)
+    final expired = acct == null && profiles != null && !profiles.offline;
+    return QScreen(title: l.mkAccountSync, children: [
+      if (expired) ...[
+        QCard(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Text(l.acAgainSub, style: uiStyle(context, size: 13.5, color: p.ink2)),
+            const SizedBox(height: 12),
+            QPrimaryButton(l.acAgain,
+                icon: AppIcons.cloud, onTap: () => showAccountSheet(context, signUp: false)),
+          ]),
+        ),
+        const SizedBox(height: 10),
+      ] else if (sync == null || acct == null)
         const SyncSection()
       else ...[
         QGroup(children: [
@@ -495,55 +600,69 @@ class AccountScreen extends StatelessWidget {
             leading: Icon(AppIcons.person, color: p.ink3),
           ),
           QRow(
-            title: context.l10n.mkSyncNow,
+            title: l.mkSyncNow,
             subtitle: SyncSection._statusText(context, sync),
             leading: Icon(AppIcons.sync, color: p.ink3),
             onTap: sync.syncNow,
           ),
+          QRow(
+            title: l.bkTitle,
+            leading: Icon(AppIcons.mushaf, color: p.ink3),
+            chevron: true,
+            onTap: () => showOverlayScreen(context, const BooksScreen()),
+          ),
         ]),
         const SizedBox(height: 10),
-        Text(
-            context.l10n.mkSyncPrivacy(Uri.tryParse(server)?.host ?? server),
-            style: uiStyle(context, size: 12.5, color: p.ink3)),
+        Text(l.acSync, style: uiStyle(context, size: 12.5, color: p.ink3)),
         const SizedBox(height: 16),
-        Wrap(spacing: 10, runSpacing: 10, children: [
-          QOutlineButton(context.l10n.mkSignOut,
-              onTap: () => _guard(context, sync.signOut)),
-          QOutlineButton(context.l10n.mkDeleteAccount,
-              icon: AppIcons.delete, onTap: () async {
-            final ok = await showDialog<bool>(
-              context: context,
-              builder: (d) => AlertDialog(
-                title: Text(d.l10n.mkDeleteAccount),
-                content: Text(d.l10n.mkDeleteAccountQ),
-                actions: [
-                  TextButton(
-                      onPressed: () => Navigator.pop(d, false),
-                      child: Text(d.l10n.cancel)),
-                  TextButton(
-                      onPressed: () => Navigator.pop(d, true),
-                      child: Text(d.l10n.mkDelete)),
-                ],
-              ),
-            );
-            if (ok == true && context.mounted) {
-              await _guard(context, sync.deleteAccount);
-            }
-          }),
-        ]),
       ],
+      if (profiles != null && profiles.accounts.isNotEmpty) ...[
+        QSectionLabel(l.acSwitch),
+        QGroup(children: [
+          for (final x in profiles.profiles)
+            QRadioRow(
+              title: profileName(context, x),
+              subtitle: x.username.isEmpty ? null : '@${x.username}',
+              selected: x.id == profiles.active.id,
+              onTap: () {
+                if (x.id != profiles.active.id) switchSpace(context, x.id);
+              },
+            ),
+        ]),
+        const SizedBox(height: 10),
+      ],
+      if (profiles != null && !profiles.offline)
+        Wrap(spacing: 10, runSpacing: 10, children: [
+          QOutlineButton(l.acAdd,
+              icon: AppIcons.add, onTap: () => showAccountSheet(context, signUp: false)),
+          QOutlineButton(l.mkSignOut, onTap: () => signOutAsk(context)),
+          if (acct != null)
+            QOutlineButton(l.mkDeleteAccount, icon: AppIcons.delete, onTap: () async {
+              final accounts = Accounts.of(context);
+              if (accounts == null ||
+                  !await confirmAsk(context, l.mkDeleteAccountQ, yes: l.mkDelete) ||
+                  !context.mounted) {
+                return;
+              }
+              final nav = Navigator.of(context, rootNavigator: true);
+              await _guard(context, () async {
+                await accounts.deleteAccount();
+                nav.popUntil((r) => r.isFirst);
+              });
+            }),
+        ]),
     ]);
   }
 }
 
-class _MembersScreen extends StatefulWidget {
+class MembersScreen extends StatefulWidget {
   final String bookId;
-  const _MembersScreen({required this.bookId});
+  const MembersScreen({super.key, required this.bookId});
   @override
-  State<_MembersScreen> createState() => _MembersScreenState();
+  State<MembersScreen> createState() => _MembersScreenState();
 }
 
-class _MembersScreenState extends State<_MembersScreen> {
+class _MembersScreenState extends State<MembersScreen> {
   Future<List<BookMember>>? _members;
 
   @override

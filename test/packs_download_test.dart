@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -107,7 +108,13 @@ void main() {
     PackInstall.root = '${tmp.path}/app1';
     MushafPacks.downloadRoot = PackInstall.root;
     final p = (await PackCatalog.find('newmadani', 'low'))!;
-    await PackInstall.install(p);
+    // As the download sheet calls it: a cancel it can complete, and progress
+    // reported to something that can't cross to another isolate.
+    final cancel = Completer<void>();
+    final seen = <double>[];
+    await PackInstall.install(p,
+        cancel: cancel.future, onProgress: (done, total) => seen.add(done / total + (cancel.isCompleted ? 1 : 0)));
+    expect(seen, isNotEmpty);
     expect(MushafPacks.available(kNewMadaniPrint), isTrue);
     expect(MushafPacks.isDownloaded(kNewMadaniPrint), isTrue);
     expect(MushafPacks.of(kNewMadaniPrint)!.tiers, {OriginalTier.low});

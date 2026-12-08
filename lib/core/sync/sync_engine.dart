@@ -4,6 +4,7 @@ import 'package:flutter/widgets.dart';
 
 import '../marks/marks_model.dart';
 import '../marks/marks_store.dart';
+import 'lww_map.dart';
 import 'sync_backend.dart';
 import 'wire.dart';
 
@@ -21,6 +22,7 @@ class SyncEngine extends ChangeNotifier {
   SyncEngine({required this.store, required SyncBackend backend})
       : _backend = backend {
     store.onLocalEdit = _onLocalEdit;
+    store.onStateEdit = noteState;
     store.addListener(_onStore);
   }
 
@@ -35,6 +37,9 @@ class SyncEngine extends ChangeNotifier {
 
   Account? get account => _backend.account;
   bool get signedIn => account != null;
+
+  /// The account's own things besides its books, by their key on the server.
+  Map<String, StatePart> stateParts = const {};
 
   Timer? _debounce, _poll, _retry;
   int _backoff = 0;
@@ -59,7 +64,9 @@ class SyncEngine extends ChangeNotifier {
   /// Switch servers (e.g. the server address changed). Signs out locally.
   Future<void> replaceBackend(SyncBackend b) async {
     _stopWatch();
+    _stopPoll();
     _paused = false;
+    lastSync = null;
     _backend = b;
     await start();
   }
@@ -75,6 +82,7 @@ class SyncEngine extends ChangeNotifier {
     _debounce?.cancel();
     _retry?.cancel();
     _stopWatch();
+    _stopPoll();
     await _running;
   }
 
@@ -119,6 +127,7 @@ class SyncEngine extends ChangeNotifier {
 
   Future<void> signOut() async {
     _stopWatch();
+    _stopPoll();
     await _backend.signOut();
     // Shared books (someone else's) leave this device with the account;
     // the user's own books stay as local copies.
@@ -133,6 +142,7 @@ class SyncEngine extends ChangeNotifier {
   /// in others' books is anonymised there). Local data stays, unsynced.
   Future<void> deleteAccount() async {
     _stopWatch();
+    _stopPoll();
     await _backend.deleteAccount();
     for (final b in store.syncedBooks.toList()) {
       b.myRole == BookRole.owner ? store.unsyncBook(b.id) : store.forgetBook(b.id);
@@ -173,7 +183,18 @@ class SyncEngine extends ChangeNotifier {
   // ── syncing ────────────────────────────────────────────────────────────
 
   void _onLocalEdit(String bookId) {
-    if (_paused || !signedIn || store.book(bookId)?.synced != true) return;
+    // (A book deleted here is gone from book(), and still to be told.)
+    if (_paused || !signedIn) return;
+    _pushSoon();
+  }
+
+  /// A bookmark, or a book put away: out soon.
+  void noteState() {
+    if (_paused || !signedIn) return;
+    _pushSoon();
+  }
+
+  void _pushSoon() {
     _debounce?.cancel();
     _debounce = Timer(pushDelay, () => unawaited(syncNow()));
   }
@@ -181,6 +202,13 @@ class SyncEngine extends ChangeNotifier {
   void _onStore() {
     // Follow the active book for live updates.
     if (_paused) return;
+    // Signed in: look now and then, so a book shared or made elsewhere
+    // arrives without asking.
+    if (signedIn && store.ready) {
+      _poll ??= Timer.periodic(pollEvery, (_) => unawaited(syncNow(quiet: true)));
+    } else {
+      _stopPoll();
+    }
     final b = store.activeBook;
     final want = signedIn && b != null && b.synced ? b.id : null;
     if (want != _watching) _startWatch(want);
@@ -194,15 +222,17 @@ class SyncEngine extends ChangeNotifier {
       final (collection, row) = e;
       store.merge(Wire.changeSet(collection, [row]), fromServer: true);
     }, onError: (_) {});
-    _poll = Timer.periodic(pollEvery, (_) => unawaited(syncNow(quiet: true)));
   }
 
   void _stopWatch() {
     _watchSub?.cancel();
     _watchSub = null;
+    _watching = null;
+  }
+
+  void _stopPoll() {
     _poll?.cancel();
     _poll = null;
-    _watching = null;
   }
 
   /// Runs a full sync (coalescing overlapping requests). A [quiet] sync —
@@ -230,12 +260,15 @@ class SyncEngine extends ChangeNotifier {
   Future<void> _syncOnce({bool quiet = false}) async {
     if (!quiet) _set(SyncStatus.syncing);
     try {
+      _adoptBooks();
       await _syncBooks();
+      store.dropEmptyAutoBook();
       // Only books the server has: one shared mid-sync is uploaded (and its
       // records pushed) on the next pass, not refused now.
       for (final b in store.syncedBooks.toList()) {
         if (!b.deleted && b.serverUpdated != null) await _syncBook(b.id);
       }
+      await _syncState();
       lastSync = DateTime.now();
       _backoff = 0;
       _set(SyncStatus.idle);
@@ -255,6 +288,41 @@ class SyncEngine extends ChangeNotifier {
     _retry?.cancel();
     _backoff = (_backoff + 1).clamp(1, 6);
     _retry = Timer(Duration(seconds: 5 << _backoff), () => unawaited(syncNow()));
+  }
+
+  /// Every book of one's own is the account's: those made since, synced.
+  void _adoptBooks() {
+    final me = account!.id;
+    for (final b in store.books) {
+      if (b.synced || b.myRole != BookRole.owner) continue;
+      if (b.auto && store.isBookEmpty(b.id)) continue;
+      store.setBookSynced(b.id, ownerAccountId: me);
+    }
+  }
+
+  /// The account's own things: the server's copy and this one merged, and
+  /// sent back if that's more than it had.
+  Future<void> _syncState() async {
+    if (stateParts.isEmpty) return;
+    try {
+      final rows = {for (final r in await _backend.pullState(null)) r.key: r};
+      for (final e in stateParts.entries) {
+        final there = LwwMap.fromJson(rows[e.key]?.value['items']);
+        e.value.merge(there);
+        final here = e.value.read();
+        if (here.isEmpty || here.sameAs(there)) continue;
+        try {
+          await _backend.putState(e.key, {'v': 1, 'items': here.toJson()},
+              [here.latest, rows[e.key]?.clientUpdated ?? 0].reduce((a, b) => a > b ? a : b));
+        } on SyncException catch (x) {
+          // Another device's copy came first: merged next time.
+          if (x.error != SyncError.stale) rethrow;
+        }
+      }
+    } on SyncException catch (x) {
+      // A server without it yet doesn't keep the marks from syncing.
+      if (x.error == SyncError.network || x.error == SyncError.auth) rethrow;
+    }
   }
 
   Future<void> _syncBooks() async {
@@ -333,8 +401,10 @@ class SyncEngine extends ChangeNotifier {
     _debounce?.cancel();
     _retry?.cancel();
     _stopWatch();
+    _stopPoll();
     store.removeListener(_onStore);
     if (store.onLocalEdit == _onLocalEdit) store.onLocalEdit = null;
+    if (store.onStateEdit == noteState) store.onStateEdit = null;
     super.dispose();
   }
 }

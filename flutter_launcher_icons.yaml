@@ -5,9 +5,10 @@ flutter_launcher_icons:
   adaptive_icon_background: 'assets/apk_icons/adaptive_icon_background.png'
   adaptive_icon_foreground: 'assets/apk_icons/adaptive_icon_foreground.png'
   adaptive_icon_monochrome: 'assets/apk_icons/adaptive_icon_monochrome.png'
-  # The calligraphy reaches 0.445 of its image from the middle: at 20% it stays
-  # well inside Android's safe circle (66 of 108 dp) on any launcher's shape.
-  adaptive_icon_foreground_inset: 20
+  # The calligraphy reaches 0.373 of its image from the middle: at 14% that's
+  # 0.269 of the icon, inside Android's safe circle (0.306: 66 of 108 dp) on
+  # any launcher's shape, and as large as the icon before it.
+  adaptive_icon_foreground_inset: 14
 
   # iOS doesn't allow transparency: its corners take the icon's green.
   ios: true
@@ -21,7 +22,7 @@ flutter_launcher_icons:
   windows:
     generate: true
     image_path: 'assets/apk_icons/app_launcher_icon.png'
-    icon_size: 48
+    icon_size: 256
   macos:
     generate: true
     image_path: 'assets/apk_icons/app_launcher_icon.png'

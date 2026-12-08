@@ -18,8 +18,9 @@ class FollowWorkerConfig {
   /// worker brings them down to bare letters itself).
   final String wordsText;
 
-  /// Each word's sūrah.
+  /// Each word's sūrah, and its āyah (global).
   final Uint8List surahOf;
+  final Int32List? ayahOf;
 
   /// Seconds of audio transcribed each pass.
   final double windowSeconds;
@@ -42,6 +43,7 @@ class FollowWorkerConfig {
     required this.vadPath,
     required this.wordsText,
     required this.surahOf,
+    this.ayahOf,
     this.windowSeconds = 4,
     this.minIntervalMs = 400,
     this.numThreads = 2,
@@ -168,7 +170,8 @@ class _Worker {
   _Worker(this.cfg, this.toMain)
       : ring = _Ring((cfg.windowSeconds * kFollowSampleRate).round()) {
     final raw = cfg.wordsText.split('\n');
-    aligner = FollowAligner([for (final w in raw) FollowText.word(w)], cfg.surahOf);
+    aligner = FollowAligner([for (final w in raw) FollowText.word(w)], cfg.surahOf,
+        ayahOf: cfg.ayahOf);
     recognizer = so.OfflineRecognizer(so.OfflineRecognizerConfig(
       model: so.OfflineModelConfig(
         zipformerCtc: so.OfflineZipformerCtcModelConfig(model: cfg.modelPath),

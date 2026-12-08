@@ -120,7 +120,8 @@ onRecordUpdateRequest((e) => {
   const now = Date.now();
   if (incoming > now + 5 * 60 * 1000) e.record.set("client_updated", now);
   e.next();
-}, "books", "sessions", "marks", "mark_fixes", "mark_comments", "mark_links");
+}, "books", "sessions", "marks", "mark_fixes", "mark_comments", "mark_links",
+   "profile_state");
 
 onRecordCreateRequest((e) => {
   const now = Date.now();
@@ -128,7 +129,8 @@ onRecordCreateRequest((e) => {
     e.record.set("client_updated", now);
   }
   e.next();
-}, "books", "sessions", "marks", "mark_fixes", "mark_comments", "mark_links");
+}, "books", "sessions", "marks", "mark_fixes", "mark_comments", "mark_links",
+   "profile_state");
 
 // ── account deletion ─────────────────────────────────────────────────────
 

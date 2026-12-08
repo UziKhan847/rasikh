@@ -10,9 +10,12 @@ import '../../core/settings.dart';
 import '../../core/theme.dart';
 import '../../data/mushaf.dart';
 import '../../ui/app_icons.dart';
+import '../../ui/book_cover.dart';
 import '../../ui/kit.dart';
 import '../../ui/mark_style.dart';
 import '../shell/app_shell.dart';
+import '../../core/sync/sync_engine.dart';
+import 'books_screen.dart';
 import 'charts.dart';
 import 'export_sheet.dart';
 import 'marking.dart' show askText;
@@ -66,6 +69,21 @@ class HistoryScreen extends StatelessWidget {
     return QPage(
       title: l.hsTitle,
       children: [
+        QGroup(children: [
+          QRow(
+            key: const ValueKey('books-row'),
+            leading: book == null
+                ? Icon(AppIcons.mushaf, color: p.acc)
+                : BookCover(book: book, name: book.name, height: 36),
+            title: book == null ? l.bkTitle : book.name,
+            subtitle: book == null
+                ? l.bkTitle
+                : '${l.bkTitle} · ${bookSub(context, store, SyncScope.maybeOf(context), book)}',
+            chevron: true,
+            onTap: () => showOverlayScreen(context, const BooksScreen()),
+          ),
+        ]),
+        const SizedBox(height: 10),
         if (book != null && st != null && !st.isEmpty)
           QCard(
             onTap: () => showOverlayScreen(

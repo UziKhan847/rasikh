@@ -378,8 +378,8 @@ void main() {
       await close(tester);
     });
 
-    testWidgets('memorizing, Reveal as I recite: each word heard shows; a jump far '
-        'on reveals nothing', (tester) async {
+    testWidgets('memorizing, Reveal as I recite: each word heard shows; recited '
+        'elsewhere, it goes there, everything before it showing', (tester) async {
       await home(tester, warned: true);
       await tester.sendKeyEvent(LogicalKeyboardKey.keyN); // memorize
       await settle(tester);
@@ -402,12 +402,19 @@ void main() {
       await settle(tester);
       expect(revealed(), greaterThanOrEqualTo(t0 + 2));
       final before = revealed();
-      // A jump far on: nothing more shows; it's told where they are.
-      final n = engine.positions.length;
+      // Found reciting far on (the page, near it, or anywhere): everything
+      // before the word heard shows, nothing after it, and the page is there.
       engine.events_.add(('jump', start + 200));
       await settle(tester);
-      expect(revealed(), before);
-      expect(engine.positions.length, n + 1, reason: 're-anchored');
+      final far = MushafRepo.tokenOf('uthmani', words.ayahOf[start + 200], words.word0Of[start + 200]);
+      expect(revealed(), greaterThan(before));
+      expect(revealed(), inInclusiveRange(far + 1, far + 2));
+      // Found back on an earlier page: the same, what's after it hidden again.
+      final back = (start - 300).clamp(0, start);
+      engine.events_.add(('jump', back));
+      await settle(tester);
+      final b = MushafRepo.tokenOf('uthmani', words.ayahOf[back], words.word0Of[back]);
+      expect(revealed(), inInclusiveRange(b + 1, b + 2));
       // Off.
       await tester.tap(find.byKey(const ValueKey('memo-listen')).first);
       await settle(tester);

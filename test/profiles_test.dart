@@ -23,6 +23,12 @@ void main() {
   late MarksStore marks;
   late ProfileStore profiles;
 
+  Future<Profile> add(String name) async {
+    final id = 'id${name.toLowerCase()}';
+    await profiles.addAccount(id, name: name, username: name.toLowerCase());
+    return profiles.profiles.firstWhere((p) => p.id == id);
+  }
+
   setUp(() async {
     ProgressStore.profileSuffix = '';
     // An install from before profiles: a star, a bookmark, a page, a mark.
@@ -56,7 +62,7 @@ void main() {
 
   test('a new profile starts empty; back again, '
       'everything is as it was', () async {
-    final x = await profiles.add('Aisha');
+    final x = await add('Aisha');
     await profiles.switchTo(x.id, settings: settings, progress: progress, marks: marks);
     expect(profiles.active.id, x.id);
     expect(progress.starsFor('qaidah.letters'), 0);
@@ -80,7 +86,7 @@ void main() {
   });
 
   test('deleting a profile takes its data with it', () async {
-    final x = await profiles.add('Bilal');
+    final x = await add('Bilal');
     await profiles.switchTo(x.id, settings: settings, progress: progress, marks: marks);
     progress.report('qaidah.forms', 2);
     final b = marks.ensureActiveBook('Bilal');
@@ -90,15 +96,17 @@ void main() {
     await profiles.switchTo(ProfileStore.defaultId,
         settings: settings, progress: progress, marks: marks);
     expect(disks[ProfileStore.marksDirOf(x.id)]!.files, isNotEmpty);
-    await profiles.remove(x.id);
+    await profiles.removeAccount(x.id);
     expect(profiles.profiles.map((p) => p.id), [ProfileStore.defaultId]);
     expect(disks[ProfileStore.marksDirOf(x.id)]!.files, isEmpty);
+    // Its stars, kept only here, wait for it to come back.
     final p = await SharedPreferences.getInstance();
-    expect(p.getKeys().where((k) => k.endsWith('@${x.id}')), isEmpty);
+    expect(p.getKeys().where((k) => k.startsWith('noor.reading') && k.endsWith('@${x.id}')), isEmpty);
+    expect(p.getString('noor.progress.v1@${x.id}'), contains('qaidah.forms'));
   });
 
   test('the profiles and the one in use persist', () async {
-    final x = await profiles.add('Aisha');
+    final x = await add('Aisha');
     await profiles.switchTo(x.id, settings: settings, progress: progress, marks: marks);
     final again = ProfileStore(persistenceFor: profiles.persistenceFor);
     await again.load(settings);
@@ -134,7 +142,7 @@ void main() {
     expect(marks.book(ahmad)!.synced, isTrue);
 
     // Another profile on the device: signed out, none of the teacher's books.
-    final x = await profiles.add('Aisha');
+    final x = await add('Aisha');
     await switchTo(x.id);
     expect(profiles.syncAuthKey, 'noor.pb_auth@${x.id}');
     expect(sync.signedIn, isFalse);

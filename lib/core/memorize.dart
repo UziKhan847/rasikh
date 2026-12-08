@@ -133,6 +133,15 @@ class MemorizeController extends ChangeNotifier {
     _set(e);
   }
 
+  /// Everything before token [t] and [t] itself (with the ۝ after it, if it
+  /// ends an āyah) shows, everything after it is hidden, and its page is in
+  /// view: they've been found reciting there.
+  void showThrough(int t) {
+    var e = t + 1;
+    if (_marker(e)) e++;
+    _set(e);
+  }
+
   /// The first hidden word (not a ۝): where reciting from memory goes on.
   int get nextHiddenWord {
     var t = _end;

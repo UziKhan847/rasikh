@@ -8,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:rasikh/core/l10n.dart';
 import 'package:rasikh/core/settings.dart';
 import 'package:rasikh/data/mushaf.dart';
+import 'package:rasikh/data/original/mushaf_manifest_format.dart';
 import 'package:rasikh/data/original/mushaf_packs.dart';
 import 'package:rasikh/data/original/original_atlas.dart';
 import 'package:rasikh/data/quran.dart';
@@ -17,6 +18,7 @@ import 'package:rasikh/screens/mushaf_screen.dart' show MushafPageScreen;
 import 'package:rasikh/screens/mushaf/original_page.dart';
 import 'package:rasikh/ui/mark_style.dart' show markPaletteForPaper;
 import 'package:rasikh/core/theme.dart';
+import 'package:rasikh/ui/tajwid_colors.dart';
 
 import 'test_support.dart';
 
@@ -255,40 +257,109 @@ void main() {
       low = await OriginalAtlas.open(kOldMadani, OriginalTier.low);
     });
 
-    test('۞ and the sajdah sign come from the shared atlas, every one, centred '
-        'where the print\'s stood', () {
+    test('a sūrah header on the first or last line is given room, whole', () {
+      // At-Tawbah's, on the first line, stands above the lines' block; the
+      // last line's on 586 below it. A page of lines only needs none.
+      expect(high.dataOf(187).overTop, greaterThan(0));
+      expect(high.dataOf(586).overBottom, greaterThan(0));
+      expect(high.dataOf(100).overTop, 0);
+      expect(high.dataOf(100).overBottom, 0);
+      // With margins, the page is whole already.
+      expect(high.dataOf(187, margins: high.hasMargins).overTop,
+          high.hasMargins ? 0 : greaterThan(0));
+    });
+
+    test('۞ and the sajdah sign are the set\'s own shared shapes, every one, on its āyah', () {
       for (final atlas in [high, low]) {
+        expect(atlas.hizbSign, isNull, reason: 'nothing is swapped in');
         var hizb = 0, sajdah = 0;
         for (var p = 1; p <= 604; p++) {
           final manifest = atlas.reader.page(p);
           final d = atlas.dataOf(p);
-          final signs = manifest.sprites.where((r) {
-            final t = (r.id >> 16) & 0xF;
-            return t == 3 || t == 5;
-          }).toList();
-          expect(d.pageToken.length, manifest.sprites.length - signs.length,
-              reason: 'p.$p draws none of the old ones');
-          expect(d.sharedToken.length, manifest.instances.length + signs.length);
-          for (final e in signs.indexed) {
-            final (k, r) = e;
-            final i = manifest.instances.length + k;
-            final isHizb = (r.id >> 16) & 0xF == 5;
-            isHizb ? hizb++ : sajdah++;
-            final c = isHizb ? atlas.hizbSign! : atlas.sajdahSign!;
-            expect(d.sharedRects[i * 4], c.x);
-            expect(d.sharedRects[i * 4 + 1], c.y);
-            final oldY = d.sharedY[i] + c.h / 2, oldX = d.sharedX[i] + c.w / 2;
-            final (cx, y0) = atlas.pages.pages[p]!;
-            final mm = atlas.pxPerMm;
-            if (!d.opening) {
-              expect(oldX - (d.blockW / 2 - cx * mm), closeTo(r.left + r.width / 2, .01));
-              expect(oldY - (d.pitch / 2 - y0 * mm), closeTo(r.top + r.height / 2, .01));
-            }
+          expect(d.pageToken.length, manifest.sprites.length);
+          for (final e in manifest.instances.indexed) {
+            final (i, q) = e;
+            final kind = atlas.reader.shared[q.shared].kind;
+            if (kind != SharedKind.hizb && kind != SharedKind.sajdah) continue;
+            kind == SharedKind.hizb ? hizb++ : sajdah++;
+            expect(d.sharedToken[i], greaterThanOrEqualTo(0), reason: 'p.$p');
+            expect(d.sharedOrnament[i], 0, reason: 'in ink');
           }
         }
         expect(hizb, 199);
         expect(sajdah, 15);
       }
+    });
+
+    test('the colours: every part of a word on its line; off all ink, on the print\'s', () {
+      final d = high.dataOf(3);
+      expect(d.coloured, isTrue);
+      final paper = kMushafPapers['white']!;
+      OriginalPageSpec spec(List<Color>? tajwid) => OriginalPageSpec(
+          atlas: high,
+          page: 3,
+          ink: paper.ink,
+          ornament: paper.frame,
+          accent: paper.acc,
+          strongBg: paper.hl2,
+          verseBg: paper.hl,
+          tajwid: tajwid,
+          paper: paper.paper);
+      final off = spec(null), on = spec(printTajwidColours(false));
+      final rows = <int, Set<int>>{};
+      final sprites = high.reader.page(3).sprites;
+      var rules = 0;
+      for (var i = 0; i < d.pageLayer.length; i++) {
+        (rows[sprites[i].id] ??= {}).add(d.pageRow[i]);
+        final layer = d.pageLayer[i];
+        final ink = paper.ink.toARGB32();
+        if (layer >= SpriteLayer.firstRule && layer <= SpriteLayer.lastRule) {
+          rules++;
+          expect(pageSpriteColour(off, d, i), ink);
+          expect(pageSpriteColour(on, d, i), printTajwidColours(false)[layer - 1].toARGB32());
+        } else if (layer == SpriteLayer.ink) {
+          expect(pageSpriteColour(on, d, i), ink);
+        }
+      }
+      expect(rules, greaterThan(50));
+      expect(rows.values.where((r) => r.length > 1), isEmpty);
+
+      // A sūrah header (page 106, an-Nisāʼ to al-Māʼidah): its green and
+      // gold only with colours on, its labels in ink or on the green.
+      final h = high.dataOf(106);
+      final layers = {for (var i = 0; i < h.pageLayer.length; i++) h.pageLayer[i]: i};
+      final hOff = spec(null), hOn = spec(printTajwidColours(false));
+      OriginalPageSpec at106(OriginalPageSpec s) => OriginalPageSpec(
+          atlas: high, page: 106, ink: s.ink, ornament: s.ornament, accent: s.accent,
+          strongBg: s.strongBg, verseBg: s.verseBg, tajwid: s.tajwid, paper: s.paper);
+      for (final l in [SpriteLayer.headerGreen, SpriteLayer.headerGold]) {
+        expect(pageSpriteColour(at106(hOff), h, layers[l]!), 0);
+        expect(pageSpriteColour(at106(hOn), h, layers[l]!), isNot(0));
+      }
+      expect(pageSpriteColour(at106(hOff), h, layers[SpriteLayer.headerLabel]!), paper.ink.toARGB32());
+      expect(pageSpriteColour(at106(hOn), h, layers[SpriteLayer.headerLabel]!), paper.paper.toARGB32());
+    });
+
+    test('a word drawn all in colour: its empty black part (1 x 1 at the corner) is left out', () {
+      for (final atlas in [high, low]) {
+        for (var p = 1; p <= 604; p++) {
+          for (final r in atlas.reader.page(p).sprites) {
+            expect(r.left == 0 && r.top == 0 && r.width <= 1 && r.height <= 1, isFalse,
+                reason: '${atlas.tier} p.$p');
+          }
+        }
+      }
+      // 23:1's first word on page 342 is all colour: on its line, at its place.
+      final d = high.dataOf(342);
+      final t = MushafRepo.tokenOf(kOldMadani, MushafRepo.globalAyahOf(23, 1), 0);
+      expect(d.tokens[t]!.left, greaterThan(d.blockW / 2), reason: 'right of the middle');
+      expect(d.tokens[t]!.row, greaterThan(0), reason: 'not the header\'s line');
+    });
+
+    test('a set without colours (1422) draws as before', () async {
+      expect(canShowTajwid(kOldMadani), isTrue);
+      expect(canShowTajwid(kNewMadaniPrint), isFalse);
+      expect(canShowTajwid('uthmani'), isTrue);
     });
 
     test('every token of the muṣḥaf has its place on its page, in both sets', () {
@@ -534,14 +605,14 @@ void main() {
     expect(find.text('Original'), findsOneWidget);
     final chips = tester.widgetList<ChoiceChip>(find.byType(ChoiceChip)).toList();
     expect(chips, hasLength(5));
-    // (A phone: the original New Madani, its files not here — Old Madani's
-    // folder isn't its — and no way yet to get them there, is greyed out
-    // too; the original Indo-Pak isn't ready.)
+    // (A phone: the original New Madani and Indo-Pak, their files not
+    // here — Old Madani's folder isn't theirs — and no way yet to get them
+    // there, are greyed out.)
     expect([for (final c in chips) c.onSelected != null], [true, true, true, false, false]);
-    await tester.tap(find.text('Old Madani'));
+    await tester.tap(find.text('Madani 1405'));
     await tester.pump();
     expect(picked, [kOldMadani]);
-    await tester.tap(find.text('New Madani').last);
+    await tester.tap(find.text('Madani 1422').last);
     await tester.pumpAndSettle();
     expect(picked, [kOldMadani]);
     expect(find.text("New Madani isn't on this device"), findsNothing);
@@ -550,7 +621,7 @@ void main() {
     final s = SettingsScope.of(tester.element(find.byType(MushafEditionPicker)));
     expect(s.oldMadaniCircle, 'classic', reason: 'the default');
     expect(find.text('Classic circle'), findsNothing, reason: 'no label: holding is for those who know');
-    await tester.longPress(find.text('Old Madani'));
+    await tester.longPress(find.text('Madani 1405'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Modern circle'));
     await tester.pumpAndSettle();

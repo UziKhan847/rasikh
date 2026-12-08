@@ -1,4 +1,4 @@
-// READ SIDE ONLY (MUSF version 2 — see mushaf_manifest_format.dart).
+// READ SIDE ONLY (MUSF versions 2 and 3 — see mushaf_manifest_format.dart).
 //
 //   MushafReader            LAZY — recommended. Holds the raw bytes and decodes
 //                            one page on demand.
@@ -29,6 +29,8 @@ class SpriteRecord {
     required this.height,
     required this.sprX,
     required this.sprY,
+    this.layer = SpriteLayer.ink,
+    this.group = PageGroup.text,
   });
 
   final int id; // packed — unpackSpriteId(id) for surah/verse/index/type
@@ -38,6 +40,13 @@ class SpriteRecord {
   final int height; // also the atlas source height
   final int sprX; // atlas position
   final int sprY;
+
+  /// v3: what colour it takes ([SpriteLayer]); v2: always ink.
+  final int layer;
+
+  /// What part of the page it is ([PageGroup]): a set with groups (Indo-Pak)
+  /// has its border, margins, header and footer too; others only text.
+  final int group;
 }
 
 /// One sprite of the shared atlas.
@@ -108,7 +117,7 @@ class MushafReader {
       throw const FormatException('Not a mushaf binary manifest');
     }
     final version = _bytes.getUint8(4);
-    if (version != kMushafManifestVersion) {
+    if (!kMushafManifestVersions.contains(version)) {
       throw FormatException('Unsupported manifest version: $version');
     }
     _pageEntry = _bytes.getUint16(6, e);
@@ -120,6 +129,8 @@ class MushafReader {
     _recordSize = _bytes.getUint16(26, e);
     sharedAtlasWidth = _bytes.getUint16(28, e);
     sharedAtlasHeight = _bytes.getUint16(30, e);
+    _hasLayers = _recordSize >= kRecordSizeV3 && _bytes.getUint8(5) & kFlagHasLayers != 0;
+    _hasGroups = _recordSize >= kRecordSizeV3 && _bytes.getUint8(5) & kFlagHasGroups != 0;
 
     _pageTable = kHeaderSize + _sharedCount * _sharedEntry;
     _records = _pageTable + _pageCount * _pageEntry;
@@ -132,7 +143,8 @@ class MushafReader {
         sprY: _bytes.getUint16(o + 2, e),
         width: _bytes.getUint16(o + 4, e),
         height: _bytes.getUint16(o + 6, e),
-        kind: SharedKind.values[_bytes.getUint8(o + 8)],
+        // (A kind from a newer set: drawn, as a border would be.)
+        kind: SharedKind.values.elementAtOrNull(_bytes.getUint8(o + 8)) ?? SharedKind.border,
         value: _bytes.getUint8(o + 9),
       );
     }, growable: false);
@@ -148,6 +160,14 @@ class MushafReader {
   final ByteData _bytes;
   late final int _pageEntry, _pageCount, _sharedCount, _sharedEntry;
   late final int _instanceSize, _recordSize;
+  late final bool _hasLayers, _hasGroups;
+
+  /// Whether the page sprites carry layers (a v3 set: tajwīd colours).
+  bool get hasLayers => _hasLayers;
+
+  /// Whether the pages are whole, their sprites in groups ([PageGroup]):
+  /// the text can be shown alone, or with the page's border and margins.
+  bool get hasGroups => _hasGroups;
   late final int _pageTable, _records, _instances;
   late final Map<int, int> _indexByPageNum;
 
@@ -178,18 +198,13 @@ class MushafReader {
     final firstInst = _bytes.getUint32(t + 16, e);
     final instCount = _bytes.getUint16(t + 20, e);
 
-    final sprites = List<SpriteRecord>.generate(recCount, (k) {
-      final o = _records + (firstRec + k) * _recordSize;
-      return SpriteRecord(
-        id: _bytes.getUint32(o, e),
-        left: _bytes.getUint16(o + 4, e),
-        top: _bytes.getUint16(o + 6, e),
-        width: _bytes.getUint16(o + 8, e),
-        height: _bytes.getUint16(o + 10, e),
-        sprX: _bytes.getUint16(o + 12, e),
-        sprY: _bytes.getUint16(o + 14, e),
-      );
-    }, growable: false);
+    // (An element drawn all in colour can come with an empty black part: a
+    // 1 x 1 record at the page's corner. Nothing to draw, and it isn't
+    // where the element is: left out.)
+    final sprites = <SpriteRecord>[
+      for (var k = 0; k < recCount; k++)
+        if (!_empty(_records + (firstRec + k) * _recordSize)) _record(_records + (firstRec + k) * _recordSize),
+    ];
 
     final instances = List<SpriteInstance>.generate(instCount, (k) {
       final o = _instances + (firstInst + k) * _instanceSize;
@@ -210,6 +225,30 @@ class MushafReader {
       pageHeight: _bytes.getUint16(t + 14, e),
       sprites: sprites,
       instances: instances,
+    );
+  }
+
+  /// A record with nothing in it: 1 x 1 or less, at the page's corner.
+  bool _empty(int o) {
+    const e = kMushafManifestEndian;
+    return _bytes.getUint16(o + 4, e) == 0 &&
+        _bytes.getUint16(o + 6, e) == 0 &&
+        _bytes.getUint16(o + 8, e) <= 1 &&
+        _bytes.getUint16(o + 10, e) <= 1;
+  }
+
+  SpriteRecord _record(int o) {
+    const e = kMushafManifestEndian;
+    return SpriteRecord(
+      id: _bytes.getUint32(o, e),
+      left: _bytes.getUint16(o + 4, e),
+      top: _bytes.getUint16(o + 6, e),
+      width: _bytes.getUint16(o + 8, e),
+      height: _bytes.getUint16(o + 10, e),
+      sprX: _bytes.getUint16(o + 12, e),
+      sprY: _bytes.getUint16(o + 14, e),
+      layer: _hasLayers ? _bytes.getUint8(o + 16) : SpriteLayer.ink,
+      group: _hasGroups ? _bytes.getUint8(o + 17) : PageGroup.text,
     );
   }
 

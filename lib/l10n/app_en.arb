@@ -539,7 +539,8 @@
   "mkUsername": "Username",
   "mkPassword": "Password",
   "mkDisplayName": "Display name",
-  "mkRecoveryEmail": "Recovery email (optional)",
+  "mkRecoveryEmail": "Email (optional)",
+  "mkEmail": "Email",
   "mkRecoveryEmailHint": "Only used to reset a forgotten password. Without one, the server's admin can reset it for you.",
   "mkServer": "Server address",
   "mkServerHint": "https://marks.example.com",
@@ -567,6 +568,66 @@
   "mkErrForbidden": "Not allowed.",
   "mkErrNoServer": "Enter the server address first.",
   "mkPasswordShort": "At least 8 characters.",
+  "acTitle": "Account",
+  "acNone": "No account: everything stays on this device.",
+  "acThisDevice": "This device (no account)",
+  "acAdd": "Add account",
+  "acSwitch": "Switch account",
+  "acAgain": "Sign in again",
+  "acAgainSub": "Your marks are safe here, but aren't syncing.",
+  "acSync": "Synced: your mark books, bookmarks and last page. Stars, streak and settings stay on this device.",
+  "acMoveTitle": "Move your marks into this account?",
+  "acFoundTitle": "There are marks on this device",
+  "acFoundSub": "They were made without an account. What should happen to them?",
+  "acBookName": "Book name",
+  "acMove": "Move them",
+  "acNotNow": "Not now",
+  "acAddBook": "Add as a book",
+  "acBackupReplace": "Back up to a file, then replace",
+  "acReplace": "Replace",
+  "acReplaceSub": "Deletes them from this device.",
+  "acReplaceQ": "Delete the marks made without an account, and their bookmarks? This can't be undone.",
+  "acSignOutLeft": "{n, plural, =1{1 thing hasn't} other{{n} things haven't}} reached the server. Sign out anyway and lose {n, plural, =1{it} other{them}}?",
+  "@acSignOutLeft": {"placeholders": {"n": {"type": "int"}}},
+  "acSignOutQ": "Sign out? Your books leave this device; they're safe in your account.",
+  "acSignedOut": "Signed out",
+  "bkTitle": "Books",
+  "bkSub": "Each book keeps its own marks: one for revision, one for a competition, one for each year…",
+  "bkYours": "Your books",
+  "bkShared": "Shared with me",
+  "bkArchived": "Archived",
+  "bkNew": "New book",
+  "bkImport": "Import",
+  "bkExport": "Export to a file",
+  "bkExportSub": "To keep, or to open on another device.",
+  "bkOpen": "Mark in this book",
+  "bkNow": "Book: {name}",
+  "@bkNow": {"placeholders": {"name": {"type": "String"}}},
+  "bkRename": "Rename",
+  "bkArchive": "Archive",
+  "bkArchiveSub": "Hides it; its marks are kept.",
+  "bkUnarchive": "Bring back",
+  "bkDelete": "Delete book",
+  "bkDeleteQ": "Delete “{name}” and its {n} marks? This can't be undone.",
+  "@bkDeleteQ": {"placeholders": {"n": {"type": "int"}, "name": {"type": "String"}}},
+  "bkDeleteSharedQ": "Delete “{name}” and its {n} marks, on your devices and for everyone it's shared with? This can't be undone.",
+  "@bkDeleteSharedQ": {"placeholders": {"n": {"type": "int"}, "name": {"type": "String"}}},
+  "bkMarksN": "{n, plural, =0{Empty} =1{1 mark} other{{n} marks}}",
+  "@bkMarksN": {"placeholders": {"n": {"type": "int"}}},
+  "bkSynced": "synced",
+  "bkWaiting": "waiting to sync",
+  "bkLocal": "on this device",
+  "bkBadFile": "This isn't a Rāsikh book file.",
+  "bkImported": "{n, plural, =1{1 book imported} other{{n} books imported}}",
+  "@bkImported": {"placeholders": {"n": {"type": "int"}}},
+  "bkShareNeeds": "Sign in to share this book.",
+  "bkReadOnly": "“{name}” is yours to read only.",
+  "@bkReadOnly": {"placeholders": {"name": {"type": "String"}}},
+  "bkManage": "All books…",
+  "mkPasswordRepeat": "Repeat password",
+  "mkPasswordMismatch": "The two passwords don't match.",
+  "mkPasswordShow": "Show password",
+  "mkPasswordHide": "Hide password",
   "mkUsernameRule": "3–32 letters, digits, . _ -",
   "mkForgotPassword": "Forgot password?",
   "mkResetSent": "If that email is on an account, a reset link is on its way.",
@@ -587,7 +648,7 @@
       }
     }
   },
-  "mkSyncPrivacy": "Synced to {server}: your mark books, sessions, marks and comments, your username and display name. Nothing else.",
+  "mkSyncPrivacy": "Synced to {server}: your mark books, sessions, marks and comments, your bookmarks and last page, your username and display name. Nothing else.",
   "@mkSyncPrivacy": {
     "placeholders": {
       "server": {
@@ -1073,43 +1134,6 @@
   "@rsMore": {
     "description": "Reader options sheet: a folded group of rarely changed options"
   },
-  "prfTitle": "Profiles",
-  "@prfTitle": {
-    "description": "Profiles (people sharing this device)"
-  },
-  "prfSub": "Each person's own marks, place, progress and mode on this device",
-  "@prfSub": {
-    "description": "Profiles (people sharing this device)"
-  },
-  "prfMe": "Me",
-  "@prfMe": {
-    "description": "Profiles (people sharing this device)"
-  },
-  "prfAdd": "Add profile",
-  "@prfAdd": {
-    "description": "Profiles (people sharing this device)"
-  },
-  "prfName": "Name",
-  "@prfName": {
-    "description": "Profiles (people sharing this device)"
-  },
-  "prfRename": "Rename",
-  "@prfRename": {
-    "description": "Profiles (people sharing this device)"
-  },
-  "prfDelete": "Delete profile",
-  "@prfDelete": {
-    "description": "Profiles (people sharing this device)"
-  },
-  "prfDeleteQ": "Delete {name} and everything kept in it on this device?",
-  "@prfDeleteQ": {
-    "description": "Profiles (people sharing this device)",
-    "placeholders": {
-      "name": {
-        "type": "String"
-      }
-    }
-  },
   "prfNow": "Now using {name}",
   "@prfNow": {
     "description": "Profiles (people sharing this device)",
@@ -1136,7 +1160,7 @@
   "flInstant": "Instant",
   "flSlowRead": "Slow",
   "flWrong": "Wrong",
-  "mkMe": "Me",
+  "mkMe": "My marks",
   "sessionSaved": "Saved to History · {when}",
   "@sessionSaved": {
     "placeholders": {
@@ -1183,8 +1207,8 @@
   "exAll": "All",
   "edGenerated": "Generated",
   "edOriginal": "Original",
-  "edNewMadani": "New Madani",
-  "edOldMadani": "Old Madani",
+  "edNewMadani": "Madani 1422",
+  "edOldMadani": "Madani 1405",
   "edNoColouring": "Not on the original print: each word is drawn as printed.",
   "exPick": "Pick on the muṣḥaf",
   "exPickHint": "Tap the first page, swipe, tap the last",
@@ -1212,10 +1236,9 @@
   "bmPage": "Bookmark this page",
   "bmAyah": "Bookmark this āyah",
   "bmSurah": "Bookmark this sūrah",
-  "prfSwitch": "Switch profile",
-  "prfManage": "Manage profiles…",
+  "prfSwitch": "Books & account",
   "gdHeaderRow": "Above the page",
-  "gdProfileSwitch": "Change who's reading, in two clicks.",
+  "gdProfileSwitch": "Sign in, or change account.",
   "gdBookmark": "Keep this page; find it under Bookmarks in the Index.",
   "gdViewSwitch": "Between the page and the Reader's verses.",
   "noBookmarksHint": "Bookmark a page from the line above it, a sūrah here in the Index, or an āyah by holding or right-clicking it.",
@@ -1282,7 +1305,7 @@
   "gdZoom": "Pinch to zoom the page; the ✕ at the top ends it.",
   "gdExport": "Your marks as a report, the pages, or images, to print or share.",
   "gdHistory": "Your sessions and progress.",
-  "gdProfile": "Separate marks and progress for each person.",
+  "gdProfile": "Your marks on all your devices.",
   "gdSettings": "Everything else.",
   "gdSettingsHold": "profiles",
   "gdComment": "Tap a word to read or write its comments.",
@@ -1360,7 +1383,7 @@
   "edCircleClassic": "Classic circle",
   "idxPagesGrid": "Grid",
   "idxPagesList": "List, with marks",
-  "packTitle": "{name} isn't on this device",
+  "packTitle": "The {name} edition isn't on this device",
   "@packTitle": {
     "placeholders": {
       "name": {
@@ -1388,7 +1411,7 @@
   "packBadMissing": "That folder isn't there.",
   "packBadData": "That folder has no pages.json and signs.json.",
   "packBadTier": "That folder has no high/ or low/ folder of pages.",
-  "packGone": "{name}'s files weren't found",
+  "packGone": "The {name} edition's files weren't found",
   "@packGone": {
     "placeholders": {
       "name": {
@@ -1397,7 +1420,7 @@
     }
   },
   "packChoose": "Choose…",
-  "packBadEdition": "That folder holds {other}, not {name}.",
+  "packBadEdition": "That folder holds the {other} edition, not {name}.",
   "@packBadEdition": {
     "placeholders": {
       "other": {
@@ -1497,5 +1520,46 @@
         "type": "String"
       }
     }
-  }
+  },
+  "bmWhich": "Bookmark which page?",
+  "bmBookmark": "Bookmark",
+  "bkPdfNoMarks": "This PDF has no marks inside it. A printed or re-saved PDF loses them: scan its pages instead.",
+  "bkScan": "Scan printed pages",
+  "bkScanSub": "Photograph each page's QR code, in its bottom corner. Its marks come in as a book.",
+  "bkScanCamera": "Take a photo",
+  "bkScanPhotos": "Choose photos",
+  "bkScanNone": "No code found. Take the photo closer to the page's bottom corner, in good light.",
+  "bkScanPage": "Page {page} · {n, plural, =1{1 mark} other{{n} marks}}",
+  "@bkScanPage": {"placeholders": {"page": {"type": "int"}, "n": {"type": "int"}}},
+  "bkScanShort": "Some comments were too long for the printed code: they're shortened.",
+  "bkScanAdd": "Add as a book",
+  "bkScanReading": "Reading the photo…",
+  "bkImportWhere": "Where should these marks go?",
+  "bkImportNew": "New book: {name}",
+  "@bkImportNew": {"placeholders": {"name": {"type": "String"}}},
+  "bkImportInto": "Into one of your books (only marks it doesn't have)",
+  "bkAddedMarks": "{n, plural, =0{Nothing new: the book has these marks already} =1{1 mark added} other{{n} marks added}}",
+  "@bkAddedMarks": {"placeholders": {"n": {"type": "int"}}},
+  "packUpdateRow": "Update available, {mb} MB",
+  "@packUpdateRow": {"placeholders": {"mb": {"type": "int"}}},
+  "packUpdateNeeded": "Update needed, {mb} MB",
+  "@packUpdateNeeded": {"placeholders": {"mb": {"type": "int"}}},
+  "packUpdate": "Update",
+  "packUpdateNotice": "{name} has an update",
+  "@packUpdateNotice": {"placeholders": {"name": {"type": "String"}}},
+  "packUpdateRequired": "{name} needs an update to show its pages correctly",
+  "@packUpdateRequired": {"placeholders": {"name": {"type": "String"}}},
+  "packUpdated": "{name} is updated",
+  "@packUpdated": {"placeholders": {"name": {"type": "String"}}},
+  "bookOwnPage": "Each book opens at its own page",
+  "bookOwnPageSub": "Switching books goes to where that book was last open. Off: the page stays as it is.",
+  "printMargins": "Page border and margins",
+  "printMarginsSub": "The whole printed page: its frame, margin notes, header and footer. Off: the text alone, as large as it fits.",
+  "goToAyah": "Go to āyah",
+  "goToAyahHint": "1–{count}, or sūrah:āyah",
+  "@goToAyahHint": {"placeholders": {"count": {"type": "int"}}},
+  "goToAyahBad": "No such āyah",
+  "goToAyahGo": "Go",
+  "voiceSearch": "Search by voice",
+  "voiceSearchSub": "Say «ابحث», then the words to search. The microphone stays on while the muṣḥaf or the Reader is open — not while following your recitation or while audio plays."
 }

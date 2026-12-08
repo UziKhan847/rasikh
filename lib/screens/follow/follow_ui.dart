@@ -68,6 +68,21 @@ Future<bool> startFollow(BuildContext context, Object owner, int g, int word0) a
   return session.active;
 }
 
+/// Voice search on (once the model's here: the sheet to get it, if it
+/// isn't) or off.
+Future<void> setVoiceSearch(BuildContext context, bool on) async {
+  final s = SettingsScope.of(context);
+  if (on) {
+    var model = await FollowModel.locate(chosenDir: s.followDir, preferred: _tierOf(s.followTier));
+    if (model == null) {
+      if (!context.mounted) return;
+      model = await showFollowModelSheet(context);
+      if (model == null) return;
+    }
+  }
+  s.update(() => s.voiceSearch = on);
+}
+
 /// What it does and, above all, what it doesn't: true once read.
 Future<bool> showFollowWarning(BuildContext context) async {
   final ok = await showAdaptiveSheet<bool>(
@@ -463,7 +478,7 @@ class FollowBar extends StatelessWidget {
           valueListenable: session.micProblem,
           builder: (context, pr, _) {
             final warn = Colors.orange.shade800;
-            return Row(mainAxisSize: MainAxisSize.min, children: [
+            final said = [
               Container(
                 width: 9,
                 height: 9,
@@ -481,19 +496,34 @@ class FollowBar extends StatelessWidget {
                           size: 14, weight: FontWeight.w700, color: pr == null ? ink : warn)),
                 ),
               ),
-              if (pr != null)
-                TextButton(
-                  key: const ValueKey('follow-mic-button'),
-                  // As tall as the line: the bar keeps its height.
-                  style: TextButton.styleFrom(
-                      minimumSize: Size.zero,
-                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2)),
-                  onPressed: () => showFollowMicPicker(context),
-                  child: Text(l.followMicPick),
-                )
-              // How loud the microphone is: that it hears at all.
-              else if (st == FollowStatus.listening || st == FollowStatus.searching) ...[
+            ];
+            final pick = pr == null
+                ? null
+                : TextButton(
+                    key: const ValueKey('follow-mic-button'),
+                    // As tall as the line: the bar keeps its height.
+                    style: TextButton.styleFrom(
+                        minimumSize: Size.zero,
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2)),
+                    onPressed: () => showFollowMicPicker(context),
+                    child: Text(l.followMicPick),
+                  );
+            // How loud the microphone is: that it hears at all.
+            final hearing = pr == null &&
+                (st == FollowStatus.listening || st == FollowStatus.searching);
+            // In a narrow side column, the microphones on a line of their
+            // own: beside the warning they don't fit.
+            if (vertical && pick != null) {
+              return Column(mainAxisSize: MainAxisSize.min, children: [
+                Row(mainAxisSize: MainAxisSize.min, children: said),
+                pick,
+              ]);
+            }
+            return Row(mainAxisSize: MainAxisSize.min, children: [
+              ...said,
+              ?pick,
+              if (hearing) ...[
                 const SizedBox(width: 8),
                 _LevelMeter(color: accent, track: sub.withValues(alpha: .25)),
               ],

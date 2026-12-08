@@ -3,7 +3,8 @@ import 'l10n.dart';
 import 'settings.dart';
 
 /// The muṣḥafs to choose from: generated (typeset by the app) or original
-/// (drawn from the print itself). What's chosen is a script id; one without
+/// (drawn from the print itself: Madani 1405, 1422, and the 13-line Taj
+/// Indo-Pak). What's chosen is a script id; one without
 /// a [script] isn't ready yet, and shows greyed out.
 class MushafEdition {
   final String? script;
@@ -22,13 +23,13 @@ const kGeneratedEditions = [
 const kOriginalEditions = [
   MushafEdition(_oldMadani, kOldMadani),
   MushafEdition(_newMadani, kNewMadaniPrint),
-  MushafEdition(_indoPak),
+  MushafEdition(_indoPak, kIndoPakPrint),
 ];
 
 /// [script]'s name, for what's chosen now.
 String mushafEditionName(AppLocalizations l, String script) => switch (script) {
       kOldMadani => l.edOldMadani,
-      'indopak' => l.indoPak,
+      'indopak' || kIndoPakPrint => l.indoPak,
       _ => l.edNewMadani,
     };
 

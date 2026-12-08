@@ -14,6 +14,7 @@ import '../ui/ornaments/tuning.dart';
 import 'mushaf_style.dart';
 import 'fluency/fluency_store.dart' show FluencyStore;
 import 'marks/marks_store.dart';
+import 'sync/lww_map.dart';
 import 'theme.dart' show AppTheme, appThemeFrom;
 
 
@@ -145,6 +146,10 @@ class AppSettings extends ChangeNotifier implements DesignPrefs {
   /// A phone on its side: the tools at the camera's end (else the other,
   /// away from it — where the hand that holds it may cover the port).
   bool dockByCamera = false;
+
+  /// Switching to another book (of marks) opens the muṣḥaf where that book
+  /// was last open; off: the page stays as it is.
+  bool bookOpensAtItsPage = true;
   String? followTier;
   String? followDir;
   bool followShowHeard = false;
@@ -153,6 +158,10 @@ class AppSettings extends ChangeNotifier implements DesignPrefs {
   /// whether what it hears is kept on this device to tune following by.
   String? followMic;
   bool followKeep = false;
+
+  /// Searching by voice (say «ابحث», then the words): off unless switched
+  /// on — it keeps the microphone on while a muṣḥaf or the Reader is open.
+  bool voiceSearch = false;
 
   /// The printed muṣḥafs' folders on this device, by script (the same map
   /// as [MushafPacks.dirs]).
@@ -318,6 +327,10 @@ class AppSettings extends ChangeNotifier implements DesignPrefs {
   /// The circles' first-run hint has been seen (a circle used).
   bool toolHintSeen = false;
   bool mushafTajwid = false; // tajwīd colours on the muṣḥaf page
+
+  /// A whole printed page — its border, margins, header and footer — where
+  /// the print has them (Indo-Pak); off: the text alone, filling the room.
+  bool mushafMargins = false;
   bool immersive = false; // hide system bars app-wide (edge-to-edge reading)
   double quranFontScale = 30 / 26; // reader Arabic size ÷ 26 (default 30px)
   double traceTolerance = 1.0; // 0.6 strict – 1.8 lenient (Tracing Studio guidance radius)
@@ -487,11 +500,13 @@ class AppSettings extends ChangeNotifier implements DesignPrefs {
     oldMadaniCircle = m['madaniCircle'] as String? ?? 'classic';
     followWarned = m['followWarned'] == true;
     dockByCamera = m['dockByCamera'] == true;
+    bookOpensAtItsPage = m['bookOpensAtItsPage'] != false;
     followTier = m['followTier'] as String?;
     followDir = m['followDir'] as String?;
     followShowHeard = m['followShowHeard'] == true;
     followMic = m['followMic'] as String?;
     followKeep = m['followKeep'] == true;
+    voiceSearch = m['voiceSearch'] == true;
     MushafPacks.dirs = {
       for (final e in ((m['packDirs'] as Map?) ?? const {}).entries)
         if (e.key is String && e.value is String) e.key as String: e.value as String,
@@ -553,7 +568,10 @@ class AppSettings extends ChangeNotifier implements DesignPrefs {
     markPen = m['markPen'] as String? ?? 'mistake';
     showFixedMarks = m['showFixedMarks'] ?? true;
     lastListener = m['lastListener'] ?? '';
-    syncServer = m['syncServer'] ?? kDefaultSyncServer;
+    // Saved empty by a build without an address: not a choice, so it
+    // doesn't hide the one this build ships with.
+    final String savedServer = m['syncServer'] ?? '';
+    syncServer = savedServer.isEmpty ? kDefaultSyncServer : savedServer;
     mushafView = m['mushafView'] ??
         ((m['mushafFillW'] ?? false) == true ? 'fill' : 'spread');
     immersive = m['immersive'] ?? false;
@@ -569,6 +587,7 @@ class AppSettings extends ChangeNotifier implements DesignPrefs {
     };
     toolHintSeen = m['toolHintSeen'] ?? false;
     mushafTajwid = m['mushafTajwid'] ?? false;
+    mushafMargins = m['mushafMargins'] ?? false;
     reciter = m['reciter'] ?? 'tunaiji';
     readerLayout = m['readerLayout'] ?? 'cards';
     readerView = m['readerView'] as String? ?? 'verses';
@@ -612,11 +631,13 @@ class AppSettings extends ChangeNotifier implements DesignPrefs {
         'madaniCircle': oldMadaniCircle,
         'followWarned': followWarned,
         'dockByCamera': dockByCamera,
+        'bookOpensAtItsPage': bookOpensAtItsPage,
         'followTier': followTier,
         'followDir': followDir,
         'followShowHeard': followShowHeard,
         'followMic': followMic,
         'followKeep': followKeep,
+        'voiceSearch': voiceSearch,
         'packDirs': packDirs,
         'fluencyCardFont': fluencyCardFont,
         'reviewCardFont': reviewCardFont,
@@ -662,6 +683,7 @@ class AppSettings extends ChangeNotifier implements DesignPrefs {
         'reviewScope': reviewScope,
         'toolHintSeen': toolHintSeen,
         'mushafTajwid': mushafTajwid,
+        'mushafMargins': mushafMargins,
         'qfont': quranFontScale,
         'traceTol': traceTolerance,
         'reciter': reciter,
@@ -858,6 +880,9 @@ class ProgressStore extends ChangeNotifier {
     } catch (_) {}
   }
 
+  /// The key the bookmarks and the place are kept under.
+  static String readingKeyOf(String suffix) => '$_readingKeyBase$suffix';
+
   /// Every key a profile with [suffix] keeps its progress under.
   static List<String> keysOf(String suffix) => [
         for (final k in [_keyBase, _streakKeyBase, _reviewKeyBase, _readingKeyBase, _lessonsKeyBase])
@@ -888,11 +913,16 @@ class ProgressStore extends ChangeNotifier {
     lastMushafPage = null;
     lastMushafScript = null;
     inVerses = false;
-    bookmarkItems.clear();
+    _bookPlaces.clear();
+    _bookmarksOf.clear();
+    _bookmarkLog = LwwMap();
+    _placeAt = 0;
     secondsToday = 0;
     _secondsDay = -1;
     _lessons.clear();
     await load();
+    // (Another profile's: any from before books into its open book.)
+    _adoptLoose();
     readingSignal.value++;
     notifyListeners();
   }
@@ -911,8 +941,158 @@ class ProgressStore extends ChangeNotifier {
   /// again, at [lastRead].
   bool inVerses = false;
 
-  /// What's bookmarked (āyāt, pages, sūrahs), newest first.
-  final List<Bookmark> bookmarkItems = [];
+  /// Where each book (of marks) was last open in the muṣḥaf: the first āyah
+  /// of its page (0-based, over the whole Qurʼān), so it holds in any script.
+  final Map<String, int> _bookPlaces = {};
+
+  /// Where [bookId] was last open, or null.
+  int? placeOfBook(String bookId) => _bookPlaces[bookId];
+
+  void setBookPlace(String bookId, int globalAyah) {
+    if (_bookPlaces[bookId] == globalAyah) return;
+    _bookPlaces[bookId] = globalAyah;
+    _saveReading();
+  }
+
+  /// Which mark book is open: each keeps its own bookmarks (set at
+  /// startup, from the marks; null or '' while there's none: then they're
+  /// kept for the first book there is).
+  String? Function()? currentBook;
+
+  String get _book => currentBook?.call() ?? '';
+
+  /// Each book's bookmarks (āyāt, pages, sūrahs), newest first; '' the ones
+  /// made before there was a book (or before bookmarks were a book's).
+  final Map<String, List<Bookmark>> _bookmarksOf = {};
+
+  /// The open book's bookmarks, newest first.
+  List<Bookmark> get bookmarkItems => _bookmarksOf.putIfAbsent(_book, () => []);
+
+  /// [book]'s bookmarks (tests, and what isn't the open book's).
+  List<Bookmark> bookmarksOfBook(String book) => List.unmodifiable(_bookmarksOf[book] ?? const []);
+
+  // When each bookmark was made or taken off, and the last place read, for
+  // the account's other devices (see [bookmarkState], [placeState]).
+  LwwMap _bookmarkLog = LwwMap();
+  int _placeAt = 0;
+
+  /// Called when a bookmark changes (the sync engine listens).
+  void Function()? onStateEdit;
+
+  /// A bookmark's name in the log: its book's id, then it ('kind:sūrah:āyah';
+  /// the book's left out for the ones before books, as they always were).
+  static String _bookmarkKey(String book, Bookmark b) =>
+      '${book.isEmpty ? '' : '$book/'}${b.kind.index}:${b.surah}:${b.ayah}';
+  static (String, Bookmark)? _bookmarkOf(String key) {
+    final slash = key.indexOf('/');
+    final book = slash < 0 ? '' : key.substring(0, slash);
+    final p = [for (final x in key.substring(slash + 1).split(':')) int.tryParse(x)];
+    if (p.length != 3 || p.contains(null)) return null;
+    if (p[0]! < 0 || p[0]! >= BookmarkKind.values.length) return null;
+    return (book, Bookmark(BookmarkKind.values[p[0]!], p[1]!, p[2]!));
+  }
+
+  static int _nowMs() => DateTime.now().millisecondsSinceEpoch;
+
+  LwwMap get bookmarkState {
+    final m = LwwMap({..._bookmarkLog.items});
+    // Kept from before the times were.
+    _bookmarksOf.forEach((book, list) {
+      for (final b in list) {
+        m.items.putIfAbsent(_bookmarkKey(book, b), () => (true, 1));
+      }
+    });
+    return m;
+  }
+
+  void mergeBookmarks(LwwMap o) {
+    final m = bookmarkState;
+    final changed = m.merge(o);
+    if (changed.isEmpty) return;
+    _bookmarkLog = m;
+    final touched = <String>{};
+    for (final k in changed) {
+      final kb = _bookmarkOf(k);
+      if (kb == null) continue;
+      final (book, b) = kb;
+      final list = _bookmarksOf.putIfAbsent(book, () => []);
+      touched.add(book);
+      if (m.items[k]!.$1 == true) {
+        if (!list.contains(b)) list.add(b);
+      } else {
+        list.remove(b);
+      }
+    }
+    for (final book in touched) {
+      final list = _bookmarksOf[book]!;
+      final at = {for (final b in list) b: m.items[_bookmarkKey(book, b)]?.$2 ?? 1};
+      final order = {for (final (i, b) in list.indexed) b: i};
+      list.sort((a, b) {
+        final t = at[b]!.compareTo(at[a]!);
+        return t != 0 ? t : order[a]!.compareTo(order[b]!);
+      });
+    }
+    // Ones from another device that hasn't books' bookmarks yet: the open
+    // book's.
+    if (!_adoptLoose()) {
+      readingSignal.value++;
+      notifyListeners();
+      _saveReading();
+    }
+  }
+
+  /// Another book was opened (or the first made): its bookmarks show; the
+  /// ones from before books go into it.
+  void bookChanged() {
+    if (!_adoptLoose()) {
+      readingSignal.value++;
+      notifyListeners();
+    }
+  }
+
+  /// The bookmarks from before books ('') into the open book, if there is
+  /// one; whether any moved.
+  bool _adoptLoose() {
+    final book = _book;
+    final loose = _bookmarksOf[''];
+    if (book.isEmpty || loose == null || loose.isEmpty) return false;
+    final list = _bookmarksOf.putIfAbsent(book, () => []);
+    final t = _nowMs();
+    for (final b in loose) {
+      _bookmarkLog.items[_bookmarkKey('', b)] = (null, t);
+      if (!list.contains(b)) {
+        list.add(b);
+        _bookmarkLog.items[_bookmarkKey(book, b)] = (true, t);
+      }
+    }
+    loose.clear();
+    _bookmarksChanged();
+    return true;
+  }
+
+  LwwMap get placeState => lastMushafPage == null && lastRead == null
+      ? LwwMap()
+      : LwwMap({
+          'last': (
+            [lastMushafPage, lastMushafScript, lastRead?.$1, lastRead?.$2],
+            _placeAt == 0 ? 1 : _placeAt
+          )
+        });
+
+  void mergePlace(LwwMap o) {
+    final m = placeState;
+    if (m.merge(o).isEmpty) return;
+    final (v, at) = m.items['last'] ?? (null, 0);
+    if (v is! List || v.length != 4) return;
+    lastMushafPage = (v[0] as num?)?.toInt() ?? lastMushafPage;
+    lastMushafScript = v[1] as String? ?? lastMushafScript;
+    if (v[2] is num && v[3] is num) {
+      lastRead = ((v[2] as num).toInt(), (v[3] as num).toInt());
+    }
+    _placeAt = at;
+    readingSignal.value++;
+    _saveReading();
+  }
 
   /// The bookmarked āyāt, newest first.
   List<(int, int)> get bookmarks => [
@@ -933,6 +1113,7 @@ class ProgressStore extends ChangeNotifier {
   void setLastRead(int surah, int ayah) {
     if (lastRead == (surah, ayah)) return;
     lastRead = (surah, ayah);
+    _placeAt = _nowMs();
     readingSignal.value++;
     notifyListeners();
     _saveReading();
@@ -942,6 +1123,7 @@ class ProgressStore extends ChangeNotifier {
     if (lastMushafPage == page && lastMushafScript == script) return;
     lastMushafPage = page;
     lastMushafScript = script;
+    _placeAt = _nowMs();
     // No notifyListeners(): nothing shows this, it's only read when the
     // muṣḥaf reopens — and notifying mid-swipe rebuilt every screen that
     // listens to progress (Today, Learn… hidden under the muṣḥaf).
@@ -961,12 +1143,20 @@ class ProgressStore extends ChangeNotifier {
       toggleBookmarkItem(Bookmark(BookmarkKind.verse, surah, ayah));
 
   void toggleBookmarkItem(Bookmark b) {
-    if (!bookmarkItems.remove(b)) bookmarkItems.insert(0, b);
+    final list = bookmarkItems;
+    final off = list.remove(b);
+    if (!off) list.insert(0, b);
+    _bookmarkLog.items[_bookmarkKey(_book, b)] = (off ? null : true, _nowMs());
     _bookmarksChanged();
   }
 
   void removeBookmarks(Iterable<Bookmark> items) {
-    bookmarkItems.removeWhere(items.contains);
+    final list = bookmarkItems;
+    for (final b in items.toList()) {
+      if (list.remove(b)) {
+        _bookmarkLog.items[_bookmarkKey(_book, b)] = (null, _nowMs());
+      }
+    }
     _bookmarksChanged();
   }
 
@@ -974,6 +1164,7 @@ class ProgressStore extends ChangeNotifier {
     readingSignal.value++;
     notifyListeners();
     _saveReading();
+    onStateEdit?.call();
   }
 
   /// Adds [seconds] of reading or learning time to today's total.
@@ -999,9 +1190,19 @@ class ProgressStore extends ChangeNotifier {
           'page': lastMushafPage,
           'pageScript': lastMushafScript,
           'inVerses': inVerses,
+          'bookPlaces': _bookPlaces,
+          // (The ones from before books, as they always were; each book's
+          // under its id.)
           'bookmarks': [
-            for (final b in bookmarkItems) [b.kind.index, b.surah, b.ayah]
+            for (final b in _bookmarksOf[''] ?? const <Bookmark>[]) [b.kind.index, b.surah, b.ayah]
           ],
+          'bookBookmarks': {
+            for (final e in _bookmarksOf.entries)
+              if (e.key.isNotEmpty && e.value.isNotEmpty)
+                e.key: [for (final b in e.value) [b.kind.index, b.surah, b.ayah]],
+          },
+          'bmLog': _bookmarkLog.toJson(),
+          'placeAt': _placeAt,
           'sec': secondsToday,
           'secDay': _secondsDay,
         }));
@@ -1016,16 +1217,27 @@ class ProgressStore extends ChangeNotifier {
     lastMushafPage = (m['page'] as num?)?.toInt();
     lastMushafScript = m['pageScript'] as String?;
     inVerses = m['inVerses'] as bool? ?? false;
-    bookmarkItems
+    _bookPlaces
       ..clear()
-      ..addAll([
-        for (final b in (m['bookmarks'] as List? ?? const []))
-          Bookmark(BookmarkKind.values[(b[0] as num).toInt()], (b[1] as num).toInt(),
-              (b[2] as num).toInt()),
+      ..addAll({
+        for (final e in ((m['bookPlaces'] as Map?) ?? const {}).entries)
+          if (e.value is num) '${e.key}': (e.value as num).toInt(),
+      });
+    Bookmark of(List<dynamic> b) => Bookmark(BookmarkKind.values[(b[0] as num).toInt()],
+        (b[1] as num).toInt(), (b[2] as num).toInt());
+    _bookmarksOf
+      ..clear()
+      ..['']= [
+        for (final b in (m['bookmarks'] as List? ?? const [])) of(b as List),
         // Saved before pages and sūrahs could be: āyāt, as pairs.
         for (final b in (m['marks'] as List? ?? const []))
           Bookmark(BookmarkKind.verse, (b[0] as num).toInt(), (b[1] as num).toInt()),
-      ]);
+      ];
+    for (final e in ((m['bookBookmarks'] as Map?) ?? const {}).entries) {
+      _bookmarksOf['${e.key}'] = [for (final b in e.value as List) of(b as List)];
+    }
+    _bookmarkLog = LwwMap.fromJson(m['bmLog']);
+    _placeAt = (m['placeAt'] as num?)?.toInt() ?? 0;
     secondsToday = (m['sec'] as num?)?.toInt() ?? 0;
     _secondsDay = (m['secDay'] as num?)?.toInt() ?? -1;
   }

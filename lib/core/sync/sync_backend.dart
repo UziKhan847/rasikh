@@ -70,6 +70,17 @@ class SyncException implements Exception {
   String toString() => 'SyncException($error, $message)';
 }
 
+/// One of a profile's own things, kept with its account (bookmarks, the
+/// last page, progress…): [value] as the app wrote it, when ([clientUpdated],
+/// the writer's clock), and the server's [updated] stamp.
+class StateRow {
+  final String key;
+  final Map<String, dynamic> value;
+  final int clientUpdated;
+  final String updated;
+  const StateRow(this.key, this.value, this.clientUpdated, this.updated);
+}
+
 /// What the sync engine needs from a server. The real one is
 /// PocketBaseSyncBackend (self-hosted PocketBase); MemorySyncBackend
 /// implements the same rules in memory for tests.
@@ -114,6 +125,15 @@ abstract interface class SyncBackend {
   /// Live changes to [bookId] (collection, wire row). May never emit, in
   /// which case the engine's polling still catches up.
   Stream<(String, Map<String, dynamic>)> watch(String bookId);
+
+  /// This account's own things changed at or after [since] (null: all),
+  /// oldest first. Nobody else's: they're private.
+  Future<List<StateRow>> pullState(String? since);
+
+  /// Stores [key]'s [value], written at [clientUpdated]; the server's
+  /// `updated` stamp. Throws [SyncError.stale] if the server has a newer
+  /// one (pull it, merge, and write again).
+  Future<String> putState(String key, Map<String, dynamic> value, int clientUpdated);
 }
 
 /// Before a server address is set: signed out, and every call says so.
@@ -166,4 +186,9 @@ class NoServerBackend implements SyncBackend {
   @override
   Stream<(String, Map<String, dynamic>)> watch(String bookId) =>
       const Stream.empty();
+  @override
+  Future<List<StateRow>> pullState(String? since) => throw _e;
+  @override
+  Future<String> putState(String key, Map<String, dynamic> value, int clientUpdated) =>
+      throw _e;
 }

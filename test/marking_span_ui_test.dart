@@ -91,8 +91,9 @@ void main() {
     return out;
   }
 
-  testWidgets('Shift and a drag from one word to one in the next āyah: one '
-      'mistake over all of them; Shift and a click, one word as ever', (tester) async {
+  testWidgets('Shift and a drag from one word to one in the next āyah: the '
+      'words show as they\'ll be marked; let go, the right-click menu for them '
+      'all, one mark over all of them; Shift and a click, one word as ever', (tester) async {
     final (m, b) = await home(tester);
     final words = wordsOnScreen(tester);
     // Two āyāt on screen, one after the other.
@@ -109,11 +110,30 @@ void main() {
     await mouse.moveTo(to);
     await tester.pump();
     expect(find.byKey(const ValueKey('span-label')), findsOneWidget, reason: 'where it runs');
+    // Every word it will mark shows as marked while dragging, nothing yet saved.
+    final screen = tester.state<State<MushafPageScreen>>(find.byType(MushafPageScreen));
+    Map<int, MarkVisual> drawn() => (screen as dynamic).debugMarkVisuals as Map<int, MarkVisual>;
+    expect(m.marksOf(b), isEmpty);
+    for (final k in [WordRef.fromGlobal(g, 1), WordRef.fromGlobal(g, 2), WordRef.fromGlobal(g + 1, 1)]) {
+      expect(drawn()[k.key]?.open, MarkType.mistake, reason: '$k');
+    }
+    expect(drawn()[WordRef.fromGlobal(g + 1, 3).key], isNull, reason: 'past the end');
     await mouse.up();
     await tester.pump();
     await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
-    await tester.pump();
+    await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('span-label')), findsNothing);
+    // The right-click menu, for all the words (no single word's sheet);
+    // they stay lit while it's open.
+    expect(find.text('Tajwīd'), findsOneWidget);
+    expect(find.text('Copy'), findsOneWidget);
+    expect(find.text('More…'), findsNothing);
+    expect(m.marksOf(b), isEmpty, reason: 'nothing marked until it\'s chosen');
+    expect(drawn()[WordRef.fromGlobal(g, 2).key], isNotNull);
+    await tester.tap(find.text('Mistake'));
+    await tester.pumpAndSettle();
+    expect(find.text('Tajwīd'), findsNothing);
+    expect(drawn()[WordRef.fromGlobal(g + 1, 3).key], isNull, reason: 'the preview gone');
 
     final mark = m.marksOf(b).single;
     expect(mark.type, MarkType.mistake);
@@ -135,6 +155,86 @@ void main() {
     await tester.pump();
     expect(m.marksOf(b), hasLength(2));
     expect(m.marksAt(b, WordRef.fromGlobal(g + 1, 3)).single.to, isNull);
+    await tester.pump(const Duration(seconds: 3));
+    await m.flush();
+  });
+
+  testWidgets('Mark mode, a finger held on a word and dragged: the same — the '
+      'words shown, the menu for them all; held and let go without moving, '
+      'the word\'s sheet; Esc marks nothing', (tester) async {
+    final (m, b) = await home(tester);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyM); // Mark mode
+    await tester.pumpAndSettle();
+    final words = wordsOnScreen(tester);
+    final g = words.keys
+        .map((k) => k.$1)
+        .firstWhere((g) => words.containsKey((g, 1)) && words.containsKey((g, 3)));
+    final from = words[(g, 1)]!, to = words[(g, 3)]!;
+    final screen = tester.state<State<MushafPageScreen>>(find.byType(MushafPageScreen));
+    Map<int, MarkVisual> drawn() => (screen as dynamic).debugMarkVisuals as Map<int, MarkVisual>;
+
+    final finger = await tester.startGesture(from);
+    await tester.pump(const Duration(milliseconds: 600)); // held
+    expect(drawn()[WordRef.fromGlobal(g, 1).key]?.open, MarkType.mistake,
+        reason: 'held: the word shows as it would be marked');
+    await finger.moveTo(Offset.lerp(from, to, .5)!);
+    await finger.moveTo(to);
+    await tester.pump();
+    expect(drawn()[WordRef.fromGlobal(g, 2).key]?.open, MarkType.mistake);
+    await finger.up();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Doubt'));
+    await tester.pumpAndSettle();
+    final mark = m.marksOf(b).single;
+    expect(mark.type, MarkType.doubt);
+    expect((mark.ref, mark.to), (WordRef.fromGlobal(g, 1), WordRef.fromGlobal(g, 3)));
+
+    // Held without moving: the word's sheet, nothing marked.
+    final hold = await tester.startGesture(words[(g, 3)]!);
+    await tester.pump(const Duration(milliseconds: 600));
+    await hold.up();
+    await tester.pumpAndSettle();
+    expect(find.byType(PopupMenuItem<String>), findsNothing, reason: 'its sheet, not the menu');
+    expect(m.marksOf(b), hasLength(1));
+    await tester.tapAt(const Offset(5, 5));
+    await tester.pumpAndSettle();
+
+    // Dragged, then Esc: nothing.
+    final again = await tester.startGesture(from);
+    await tester.pump(const Duration(milliseconds: 600));
+    await again.moveTo(to);
+    await again.up();
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(m.marksOf(b), hasLength(1));
+    expect(drawn()[WordRef.fromGlobal(g, 2).key]?.open, MarkType.doubt,
+        reason: 'only the mark made before; no preview left');
+    await tester.pump(const Duration(seconds: 3));
+    await m.flush();
+  });
+
+  testWidgets('a note over several words asks for its text', (tester) async {
+    final (m, b) = await home(tester);
+    final words = wordsOnScreen(tester);
+    final g = words.keys
+        .map((k) => k.$1)
+        .firstWhere((g) => words.containsKey((g, 1)) && words.containsKey((g, 3)));
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    final mouse = await tester.startGesture(words[(g, 1)]!, kind: PointerDeviceKind.mouse);
+    await mouse.moveTo(words[(g, 3)]!);
+    await mouse.up();
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Note'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'Read these together');
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    final mark = m.marksOf(b).single;
+    expect(mark.type, MarkType.note);
+    expect(mark.comment, 'Read these together');
+    expect(mark.to, WordRef.fromGlobal(g, 3));
     await tester.pump(const Duration(seconds: 3));
     await m.flush();
   });

@@ -132,9 +132,19 @@ void main() {
               for (var i = 0; i < gaps.length; i++) {
                 if (line.markers[i] || line.markers[i + 1]) {
                   markerLines++;
-                  expect(gaps[i], greaterThan(median * .6),
-                      reason: 'gap beside an āyah marker collapsed '
-                          '(${gaps[i]} vs median $median)');
+                  if (script == 'uthmani') {
+                    // DigitalKhatt sets words close (gaps are ink to ink,
+                    // a pixel or two), and on a narrowed line keeps the
+                    // āyah frame full width: it may touch its neighbours,
+                    // never run into them past 0.3 em.
+                    final em = target / MushafGeometry.refEmOf(script);
+                    expect(gaps[i], greaterThan(-em * .3),
+                        reason: 'āyah marker runs into its neighbour (${gaps[i]})');
+                  } else {
+                    expect(gaps[i], greaterThan(median * .6),
+                        reason: 'gap beside an āyah marker collapsed '
+                            '(${gaps[i]} vs median $median)');
+                  }
                 }
               }
             }

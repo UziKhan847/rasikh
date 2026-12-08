@@ -251,17 +251,34 @@ class _Signal extends ChangeNotifier {
 /// (the pack's pages.json, from tool/gen_print_layout.py), in mm.
 class OriginalPages {
   final double pitch, blockW;
+
+  /// Lines on a page: 15 (Madani), 13 (Indo-Pak).
+  final int lines;
   final Map<int, (double cx, double y0)> pages;
+
+  /// Pages with lines of their own (their middles): the opening pages, or
+  /// (Indo-Pak) every page, its lines where its scan has them.
   final Map<int, List<double>> rows;
   final Map<int, int> attach;
   final Map<int, List<(int, int)>> words;
-  OriginalPages._(this.pitch, this.blockW, this.pages, this.rows, this.attach, this.words);
+
+  /// The opening pages, whose few lines sit together in the middle; null:
+  /// those with [rows].
+  final Set<int>? _opening;
+
+  /// Per page, the ids of word parts whose word began on the page before.
+  final Map<int, Set<int>> carry;
+  OriginalPages._(this.pitch, this.blockW, this.lines, this.pages, this.rows, this.attach,
+      this.words, this._opening, this.carry);
+
+  bool isOpening(int page) => _opening?.contains(page) ?? rows.containsKey(page);
 
   factory OriginalPages.parse(String raw) {
     final m = jsonDecode(raw) as Map<String, dynamic>;
     return OriginalPages._(
       (m['pitch'] as num).toDouble(),
       (m['blockW'] as num).toDouble(),
+      (m['lines'] as num?)?.toInt() ?? 15,
       {
         for (final e in (m['pages'] as Map<String, dynamic>).entries)
           int.parse(e.key): (
@@ -284,11 +301,16 @@ class OriginalPages {
               ((v as List)[0] as int, v[1] as int),
           ],
       },
+      (m['opening'] as List?)?.map((v) => v as int).toSet(),
+      {
+        for (final e in (m['carry'] as Map<String, dynamic>? ?? const {}).entries)
+          int.parse(e.key): {for (final v in e.value as List) v as int},
+      },
     );
   }
 
-  /// The block's shape, width ÷ height: 15 lines.
-  double get ratio => blockW / (15 * pitch);
+  /// The block's shape, width ÷ height.
+  double get ratio => blockW / (lines * pitch);
 }
 
 /// One tier of the print: its manifest and shared atlas (kept while any
@@ -306,8 +328,9 @@ class OriginalAtlas {
   final ({double x, double y, double w, double h, double cx, double cy})? classicCircle;
 
   /// The clean ۞ and sajdah sign on the shared atlas, drawn in place of the
-  /// print's on the page images (signs.json). Without them (New Madani,
-  /// whose signs are already the font's), the page's own are drawn.
+  /// print's on the page images (signs.json, the earlier 1405 set). Without
+  /// them (New Madani, whose signs are already the font's; the tajwīd 1405
+  /// set, whose are shared shapes), the set's own are drawn.
   final ({double x, double y, double w, double h})? hizbSign, sajdahSign;
   late final PageImageWindow window = PageImageWindow(_loadPage);
 
@@ -321,6 +344,8 @@ class OriginalAtlas {
   static const pxPerMmOf = {
     kOldMadani: {OriginalTier.high: 16.0, OriginalTier.low: 10.0},
     kNewMadaniPrint: {OriginalTier.high: 13.6, OriginalTier.low: 8.5},
+    // (Its scan's px ÷ 16: the high tier is the scan's own size, low .72 of it.)
+    kIndoPakPrint: {OriginalTier.high: 16.0, OriginalTier.low: 11.52},
   };
 
   /// [script]'s print at [tier], or the tier its pack has; its files are
@@ -386,9 +411,10 @@ class OriginalAtlas {
     }
     final signs = jsonDecode(await signsFile.readAsString()) as Map<String, dynamic>;
     final circle = signs[tier.name] as Map<String, dynamic>;
-    ({double x, double y, double w, double h}) signAt(String name) {
-      final r = [for (final v in circle[name] as List) (v as num).toDouble()];
-      return (x: r[0], y: r[1], w: r[2], h: r[3]);
+    // (A set whose ۞ and sajdah sign are its own shared shapes has neither.)
+    ({double x, double y, double w, double h})? signAt(String name) {
+      final r = [for (final v in circle[name] as List? ?? const []) (v as num).toDouble()];
+      return r.length < 4 ? null : (x: r[0], y: r[1], w: r[2], h: r[3]);
     }
 
     final rect = [for (final v in circle['rect'] as List) (v as num).toDouble()];
@@ -413,9 +439,12 @@ class OriginalAtlas {
     return frame.image;
   }
 
-  /// Whether pages about to be shown use the classic circle: their data is
-  /// prepared for it as their image arrives.
-  bool warmClassic = false;
+  /// Whether pages about to be shown use the classic circle (or their
+  /// margins): their data is prepared for it as their image arrives.
+  bool warmClassic = false, warmMargins = false;
+
+  /// Whether the set has a shared atlas (the Indo-Pak scans have none).
+  bool get _hasShared => reader.shared.isNotEmpty;
 
   Future<ui.Image> _loadPage(int page) async {
     final sw = kMushafPerf ? (Stopwatch()..start()) : null;
@@ -425,7 +454,7 @@ class OriginalAtlas {
     // Only with the text in memory: without it the page's words have no tokens.
     if (MushafRepo.isLoaded(script)) {
       final data = kMushafPerf ? (Stopwatch()..start()) : null;
-      dataOf(page, classic: warmClassic);
+      dataOf(page, classic: warmClassic, margins: warmMargins);
       if (data != null) {
         PerfLog.log('old madani p.$page data in ${data.elapsedMicroseconds} µs');
       }
@@ -438,7 +467,7 @@ class OriginalAtlas {
     final total = reader.pageCount;
     final (a, b) = originalWindow(first, last, total, reach: reach);
     window.hold(owner, a, b, focus: first);
-    if (_shared == null && !_sharedLoading) {
+    if (_hasShared && _shared == null && !_sharedLoading) {
       _sharedLoading = true;
       _source.read('shared.webp').then(_decode).then((image) {
         _sharedLoading = false;
@@ -459,7 +488,7 @@ class OriginalAtlas {
   /// couldn't be loaded.
   Future<bool> whenReady(int page, {int maxMs = 5000}) async {
     for (var i = 0; i < maxMs / 10; i++) {
-      if (window.imageOf(page) != null && _shared != null) return true;
+      if (window.imageOf(page) != null && (_shared != null || !_hasShared)) return true;
       await Future<void>.delayed(const Duration(milliseconds: 10));
     }
     return false;
@@ -478,13 +507,18 @@ class OriginalAtlas {
 
   final Map<int, OriginalPageData> _data = {};
 
+  /// Whether the pages are whole, with margins to show or leave out.
+  bool get hasMargins => reader.hasGroups;
+
   /// [page]'s sprites and where its words are (kept for a few pages; there's
-  /// nothing of the GPU's in them).
-  OriginalPageData dataOf(int page, {bool classic = false}) {
-    final key = page * 2 + (classic ? 1 : 0);
+  /// nothing of the GPU's in them). With [margins], a whole page's border,
+  /// margins, header and footer (a set that has them: [hasMargins]).
+  OriginalPageData dataOf(int page, {bool classic = false, bool margins = false}) {
+    final whole = margins && hasMargins;
+    final key = page * 4 + (classic ? 1 : 0) + (whole ? 2 : 0);
     final hit = _data.remove(key);
     if (hit != null) return _data[key] = hit;
-    final d = OriginalPageData._(this, page, classic);
+    final d = OriginalPageData._(this, page, classic, whole);
     // (Room for the window, with either circle after a switch.)
     while (_data.length >= 16) {
       _data.remove(_data.keys.first);
@@ -493,26 +527,121 @@ class OriginalAtlas {
   }
 }
 
-/// One page, in its own pixels with the block's top-left at (0, 0): every
-/// sprite, the token it belongs to and the line it's on.
+/// An element's type in its id (bits 16-19): the sūrah header's outline.
+const _border = 6;
+
+/// A whole page's sūrah headers, as they're printed, for the text alone
+/// (a set without its banners' frames shared):
+/// the scan gave the header's outer frame (its dotted border, the lines
+/// round the basmala) to the page's border, so the border's pieces inside
+/// each header's box are taken, cut to it.
+List<SpriteRecord> _headerFrames(List<SpriteRecord> sprites) {
+  final boxes = _headerBoxes(sprites);
+  if (boxes.isEmpty) return const [];
+  return [
+    for (final r in sprites)
+      if (r.group == PageGroup.border && r.id & 0x7F == 0)
+        for (final (x0, y0, x1, y1) in boxes.values)
+          if (math.max(r.left, x0) < math.min(r.left + r.width, x1) &&
+              math.max(r.top, y0) < math.min(r.top + r.height, y1))
+            SpriteRecord(
+              id: r.id,
+              left: math.max(r.left, x0),
+              top: math.max(r.top, y0),
+              width: math.min(r.left + r.width, x1) - math.max(r.left, x0),
+              height: math.min(r.top + r.height, y1) - math.max(r.top, y0),
+              sprX: r.sprX + math.max<int>(r.left, x0) - r.left,
+              sprY: r.sprY + math.max<int>(r.top, y0) - r.top,
+              layer: r.layer,
+              group: r.group,
+            ),
+  ];
+}
+
+/// Each sūrah header's box on a whole page (its banner's parts together, or
+/// its shared frame): by the banner's id.
+Map<int, (int, int, int, int)> _headerBoxes(List<SpriteRecord> sprites,
+    [List<SpriteInstance> instances = const [], List<SharedSprite> shared = const []]) {
+  final boxes = <int, (int, int, int, int)>{};
+  for (final q in instances) {
+    final s = shared[q.shared];
+    if (s.kind != SharedKind.border || (q.id >> 16) & 0xF != _border) continue;
+    boxes[q.id] = (
+      q.x.floor(),
+      q.y.floor(),
+      (q.x + s.width * q.scale).ceil(),
+      (q.y + s.height * q.scale).ceil(),
+    );
+  }
+  if (boxes.isNotEmpty) return boxes;
+  for (final r in sprites) {
+    if (r.group != PageGroup.surah || (r.id >> 16) & 0xF != _border) continue;
+    final b = boxes[r.id];
+    boxes[r.id] = b == null
+        ? (r.left, r.top, r.left + r.width, r.top + r.height)
+        : (
+            math.min(b.$1, r.left),
+            math.min(b.$2, r.top),
+            math.max(b.$3, r.left + r.width),
+            math.max(b.$4, r.top + r.height),
+          );
+  }
+  return boxes;
+}
+
+/// One page, in its own pixels with the block's top-left at (0, 0) (or, a
+/// whole page with its margins, the page's): every sprite, the token it
+/// belongs to and the line it's on.
 class OriginalPageData {
   final int page;
   late final double blockW, pitch;
 
+  /// Lines on the page ([OriginalPages.lines]).
+  late final int lines;
+
+  /// What's laid out, in page px: the block of [lines] lines (or, with
+  /// [margins], the whole page).
+  late final double frameW, frameH;
+
+  /// The whole page: its border, margins, header and footer too.
+  final bool margins;
+
   /// Page sprites and shared-atlas instances, in parallel lists. x, y: where
   /// the sprite's top-left goes.
   late final Float32List pageRects, sharedRects;
+
+  /// Each page sprite's layer ([SpriteLayer]): ink, a tajwīd colour, or a
+  /// part of the sūrah header's colouring.
+  late final Uint8List pageLayer;
+
+  /// Whether the set has tajwīd colours to show.
+  late final bool coloured;
   late final Float32List pageX, pageY, sharedX, sharedY, sharedScale;
   late final Int32List pageToken, sharedToken, pageRow, sharedRow;
 
-  /// Drawn in the ornament colour: the border and the āyah frames.
+  /// The token whose hiding hides each page sprite: its own, but for a
+  /// word's part on another line than its first (the scribe's split waw),
+  /// that line's first, so it goes with its line.
+  late final Int32List pageHideToken;
+
+  /// Drawn in the ornament colour: the āyah frames (1) and the sūrah
+  /// header's outline (2).
   late final Uint8List sharedOrnament;
+
+  /// Page sprites in the ornament colour (1): the sūrah header's outline
+  /// (drawn as the shared one is), and a whole page's border.
+  late final Uint8List pageOrnament;
 
   /// The lines' middles.
   late final List<double> rowCentres;
 
-  /// Whether the page's lines are its own (the opening pages), not the grid.
+  /// Whether the page's few lines sit together in the middle (the opening
+  /// pages), not on the book's grid.
   late final bool opening;
+
+  /// Whether spare height may spread the lines: not on the opening pages,
+  /// nor on a whole page (its rules are between them).
+  bool get spreads => !opening && !margins;
 
   /// Each token's horizontal extent and its line.
   final Map<int, ({double left, double right, int row})> tokens = {};
@@ -523,27 +652,40 @@ class OriginalPageData {
   /// The tokens in reading order.
   late final List<int> order;
 
-  OriginalPageData._(OriginalAtlas atlas, this.page, bool classic) {
+  OriginalPageData._(OriginalAtlas atlas, this.page, bool classic, this.margins) {
     final mm = atlas.pxPerMm;
     final info = atlas.pages;
     blockW = info.blockW * mm;
     pitch = info.pitch * mm;
+    lines = info.lines;
     final manifest = atlas.reader.page(page);
     final (cx, y0) = info.pages[page]!;
-    final open = info.rows[page];
-    opening = open != null;
-    final dx = blockW / 2 - cx * mm;
-    final double dy;
-    if (open != null) {
-      dy = 15 * pitch / 2 - (open.first + open.last) * mm / 2;
-      rowCentres = [for (final c in open) c * mm + dy];
+    final own = info.rows[page];
+    opening = info.isOpening(page);
+    final double dx, dy;
+    if (margins) {
+      frameW = manifest.pageWidth.toDouble();
+      frameH = manifest.pageHeight.toDouble();
+      dx = dy = 0;
+      rowCentres = own != null
+          ? [for (final c in own) c * mm]
+          : [for (var k = 0; k < lines; k++) y0 * mm + k * pitch];
     } else {
-      dy = pitch / 2 - y0 * mm;
-      rowCentres = [for (var k = 0; k < 15; k++) (k + .5) * pitch];
+      frameW = blockW;
+      frameH = lines * pitch;
+      dx = blockW / 2 - cx * mm;
+      if (own != null && opening) {
+        dy = frameH / 2 - (own.first + own.last) * mm / 2;
+      } else {
+        dy = pitch / 2 - (own?.first ?? y0) * mm;
+      }
+      rowCentres = own != null
+          ? [for (final c in own) c * mm + dy]
+          : [for (var k = 0; k < lines; k++) (k + .5) * pitch];
     }
 
     int rowOf(double y) {
-      if (!opening) return (y / pitch).floor().clamp(0, 14);
+      if (own == null && !margins) return (y / pitch).floor().clamp(0, lines - 1);
       var best = 0;
       for (var i = 1; i < rowCentres.length; i++) {
         if ((rowCentres[i] - y).abs() < (rowCentres[best] - y).abs()) best = i;
@@ -554,7 +696,8 @@ class OriginalPageData {
     final script = atlas.script;
     int tokenOf(int id) {
       final s = id & 0x7F, v = (id >> 7) & 0x1FF, t = (id >> 16) & 0xF, i = (id >> 20) & 0x7FF;
-      if (v == 0) return -1;
+      // (Sūrah 0: the page's own furniture, its number, its border.)
+      if (s == 0 || v == 0) return -1;
       final g = MushafRepo.globalAyahOf(s, v);
       return switch (t) {
         0 => MushafRepo.tokenOf(script, g, info.words[g]?[i - 1].$1 ?? i - 1),
@@ -563,7 +706,11 @@ class OriginalPageData {
       };
     }
 
-    void place(int token, double left, double right, int row, {int? lastToken}) {
+    /// Whether [token] is placed, from where it is; a word's second part, on
+    /// another line, isn't (its box is its first part's).
+    bool place(int token, double left, double right, int row, {int? lastToken}) {
+      final first = tokens[token];
+      if (first != null && first.row != row) return false;
       for (var t = token; t <= (lastToken ?? token); t++) {
         final was = tokens[t];
         tokens[t] = was == null
@@ -571,6 +718,7 @@ class OriginalPageData {
             : (left: math.min(was.left, left), right: math.max(was.right, right), row: was.row);
         if (was == null) (rowTokens[row] ??= []).add(t);
       }
+      return true;
     }
 
     // The ۞ and the sajdah sign come from the shared atlas: their page sprites
@@ -579,7 +727,17 @@ class OriginalPageData {
     final cleanSigns = atlas.hizbSign != null && atlas.sajdahSign != null;
     bool isSign(int id) =>
         cleanSigns && switch ((id >> 16) & 0xF) { sajdah || hizb => true, _ => false };
-    final allSprites = manifest.sprites;
+    final groups = atlas.reader.hasGroups;
+    // Without the margins, the lines alone: not the page's own furniture
+    // (sūrah 0) either, such as the last page's closing duʿāʾ.
+    final shared = atlas.reader.shared;
+    // (A set with its banners' frames shared needn't take them from the
+    // page's border.)
+    final allSprites = [
+      if (!margins && groups && shared.isEmpty) ..._headerFrames(manifest.sprites),
+      for (final r in manifest.sprites)
+        if (margins || (PageGroup.inLines(r.group) && r.id & 0x7F != 0)) r,
+    ];
     final sprites = [for (final r in allSprites) if (!isSign(r.id)) r];
     final signs = [for (final r in allSprites) if (isSign(r.id)) r];
     final n = sprites.length;
@@ -587,10 +745,40 @@ class OriginalPageData {
     pageX = Float32List(n);
     pageY = Float32List(n);
     pageToken = Int32List(n);
+    pageHideToken = Int32List(n);
     pageRow = Int32List(n);
+    pageLayer = Uint8List(n);
+    pageOrnament = Uint8List(n);
+    coloured = atlas.reader.hasLayers;
+    // An element's parts (black, then its colours) are on its line: its
+    // first part's, so a high colour part can't take the next. (A whole
+    // page's parts are each on their own: a split word's are on two.)
+    final rowOfId = <int, int>{};
+    final carried = info.carry[page] ?? const <int>{};
+    // A sūrah header's parts (banner, name, basmala, frame) on one line,
+    // its box's: spread lines don't pull them apart.
+    final headers = groups
+        ? _headerBoxes(manifest.sprites, manifest.instances, shared).values.toList()
+        : const <(int, int, int, int)>[];
+    int? headerRow(SpriteRecord r) {
+      if (r.group != PageGroup.surah && r.group != PageGroup.border) return null;
+      final cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+      for (final (x0, y0, x1, y1) in headers) {
+        if (cx >= x0 && cx <= x1 && cy >= y0 && cy <= y1) return rowOf((y0 + y1) / 2 + dy);
+      }
+      return null;
+    }
+    final apart = <int>[];
     for (var i = 0; i < n; i++) {
       final r = sprites[i];
       final x = r.left + dx, y = r.top + dy;
+      pageLayer[i] = r.layer;
+      // (Only a coloured set's: an earlier one drew them in ink.)
+      if (coloured &&
+          r.layer == SpriteLayer.ink &&
+          ((r.id >> 16) & 0xF == _border || r.group == PageGroup.border)) {
+        pageOrnament[i] = 1;
+      }
       pageRects
         ..[i * 4] = r.sprX.toDouble()
         ..[i * 4 + 1] = r.sprY.toDouble()
@@ -598,20 +786,36 @@ class OriginalPageData {
         ..[i * 4 + 3] = (r.sprY + r.height).toDouble();
       pageX[i] = x;
       pageY[i] = y;
-      final row = rowOf(y + r.height / 2);
+      final at = rowOf(y + r.height / 2);
+      final row = groups ? (headerRow(r) ?? at) : (rowOfId[r.id] ??= at);
       pageRow[i] = row;
-      final token = tokenOf(r.id);
+      // The margins' notes and marks, the header and footer: no word's.
+      final token = PageGroup.inLines(r.group) ? tokenOf(r.id) : -1;
       pageToken[i] = token;
-      if (token >= 0 && (r.id >> 16) & 0xF == 0) {
+      pageHideToken[i] = token;
+      final type = (r.id >> 16) & 0xF;
+      if (token >= 0 && (type == 0 || type == 1)) {
         final g = MushafRepo.globalAyahOf(r.id & 0x7F, (r.id >> 7) & 0x1FF);
-        final span = atlas.pages.words[g]?[((r.id >> 20) & 0x7FF) - 1];
-        place(token, x, x + r.width, row,
-            lastToken: span == null ? null : token + span.$2 - span.$1);
+        final (int, int)? span =
+            type == 0 ? (atlas.pages.words[g]?[((r.id >> 20) & 0x7FF) - 1]) : null;
+        if (carried.contains(r.id) ||
+            !place(token, x, x + r.width, row,
+                lastToken: span == null ? null : token + span.$2 - span.$1)) {
+          apart.add(i);
+        }
       }
     }
+    // A word's part on a line of its own goes with that line.
+    for (final i in apart) {
+      final inLine = rowTokens[pageRow[i]];
+      if (inLine != null && inLine.isNotEmpty) pageHideToken[i] = inLine.reduce(math.min);
+    }
 
-    final shared = atlas.reader.shared;
-    final instances = manifest.instances;
+    // The page's frame and rules only with its margins.
+    final instances = [
+      for (final q in manifest.instances)
+        if (margins || shared[q.shared].kind != SharedKind.pageFrame) q,
+    ];
     final m = instances.length + signs.length;
     sharedRects = Float32List(m * 4);
     sharedX = Float32List(m);
@@ -649,8 +853,11 @@ class OriginalPageData {
         sharedX[i] = q.x + dx;
         sharedY[i] = q.y + dy;
       }
-      sharedOrnament[i] =
-          s.kind == SharedKind.border || s.kind == SharedKind.ayahFrame ? 1 : 0;
+      sharedOrnament[i] = switch (s.kind) {
+        SharedKind.ayahFrame => 1,
+        SharedKind.border || SharedKind.pageFrame => 2,
+        _ => 0,
+      };
     }
     for (final e in instances.indexed) {
       final (i, q) = e;
@@ -681,5 +888,27 @@ class OriginalPageData {
       sharedRow[i] = rowOf(r.top + dy + r.height / 2);
     }
     order = tokens.keys.toList()..sort();
+    // A sūrah header on the first or last line stands taller than its line:
+    // how far past the lines' block, so the page makes room for it.
+    if (!margins) {
+      var top = 0.0, bottom = frameH;
+      for (var i = 0; i < n; i++) {
+        final g = sprites[i].group;
+        if (g != PageGroup.surah && g != PageGroup.border) continue;
+        top = math.min(top, pageY[i]);
+        bottom = math.max(bottom, pageY[i] + pageRects[i * 4 + 3] - pageRects[i * 4 + 1]);
+      }
+      for (final (i, q) in instances.indexed) {
+        if (shared[q.shared].kind != SharedKind.border) continue;
+        top = math.min(top, sharedY[i]);
+        bottom = math.max(
+            bottom, sharedY[i] + (sharedRects[i * 4 + 3] - sharedRects[i * 4 + 1]) * q.scale);
+      }
+      overTop = -top;
+      overBottom = bottom - frameH;
+    }
   }
+
+  /// How far a sūrah header reaches above the lines' block, and below it.
+  double overTop = 0, overBottom = 0;
 }

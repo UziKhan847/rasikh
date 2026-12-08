@@ -41,3 +41,32 @@ const _tjNight = <Color>[
 
 /// Kept for callers outside the reader: the light set.
 const tajwidRuleColors = _tjLight;
+
+/// A printed muṣḥaf's own tajwīd colours (Madani 1405's tajwīd set), by its
+/// layers 1..8: madd lāzim, madd wājib, madd jāʼiz, madd of 2, ghunnah /
+/// ikhfāʼ, idghām / silent, tafkhīm, qalqalah. As measured on the print; on
+/// a dark page, the same hues lighter.
+List<Color> printTajwidColours(bool dark) => dark ? _printNight : _printLight;
+
+const _printLight = <Color>[
+  Color(0xFFB20062),
+  Color(0xFFE6007E),
+  Color(0xFFEF7D00),
+  Color(0xFFCB9801),
+  Color(0xFF00963F),
+  Color(0xFFA8A8A6),
+  Color(0xFF006A94),
+  Color(0xFF009FE3),
+];
+
+final _printNight = [for (final c in _printLight) _lighter(c)];
+
+/// [c]'s hue, light enough to read on a dark page.
+Color _lighter(Color c) {
+  final h = HSLColor.fromColor(c);
+  return h.withLightness(h.lightness < .66 ? .66 : h.lightness).toColor();
+}
+
+/// The sūrah header's colours in the tajwīd print.
+const kPrintHeaderGreen = Color(0xFF00963E);
+const kPrintHeaderGold = Color(0xFFC2A035);

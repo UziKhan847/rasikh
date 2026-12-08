@@ -11,9 +11,11 @@ import '../../core/marks/word_ref.dart';
 import '../../core/perf_log.dart';
 import '../../core/tap_longpress.dart';
 import '../../data/mushaf.dart';
+import '../../data/original/mushaf_manifest_format.dart' show SpriteLayer;
 import '../../data/original/original_atlas.dart';
 import '../../ui/fluency_style.dart';
 import '../../ui/mark_style.dart';
+import '../../ui/tajwid_colors.dart' show kPrintHeaderGold, kPrintHeaderGreen;
 import 'mushaf_line.dart' show MushafLineSpec, MushafTapHandlers, RenderMushafLine;
 import 'mushaf_marks_layer.dart';
 
@@ -33,6 +35,20 @@ class OriginalPageSpec {
 
   /// The classic āyah circle, not the print's own.
   final bool classicCircle;
+
+  /// The print's tajwīd colours, by layer 1..8 ([printTajwidColours]); null:
+  /// none, every part in [ink]. Only a set with colours (Madani 1405) has
+  /// any to show.
+  final List<Color>? tajwid;
+
+  /// The page's colour: the sūrah header's labels, on its green, with
+  /// [tajwid].
+  final Color paper;
+
+  /// The whole page, its border, margins, header and footer (a print whose
+  /// pages have them, [OriginalAtlas.hasMargins]); else the text alone,
+  /// filling the room.
+  final bool margins;
   const OriginalPageSpec({
     required this.atlas,
     required this.page,
@@ -49,6 +65,9 @@ class OriginalPageSpec {
     this.hideFrom = -1,
     this.fitWidth = false,
     this.classicCircle = false,
+    this.tajwid,
+    this.paper = const Color(0xFFFFFFFF),
+    this.margins = false,
   });
 
   @override
@@ -68,11 +87,37 @@ class OriginalPageSpec {
       other.focus == focus &&
       other.hideFrom == hideFrom &&
       other.fitWidth == fitWidth &&
-      other.classicCircle == classicCircle;
+      other.classicCircle == classicCircle &&
+      listEquals(other.tajwid, tajwid) &&
+      other.paper == paper &&
+      other.margins == margins;
 
   @override
-  int get hashCode => Object.hash(atlas, page, ink, ornament, accent, strongBg,
-      verseBg, playAyah, playWord, reciting, markPal, focus, hideFrom, fitWidth, classicCircle);
+  int get hashCode => Object.hash(atlas, page, ink, ornament, accent, strongBg, verseBg, playAyah,
+      playWord, reciting, markPal, focus, hideFrom, fitWidth, classicCircle,
+      tajwid == null ? null : Object.hashAll(tajwid!), paper, margins);
+}
+
+/// Page sprite [i]'s colour (ARGB; 0: not drawn), before any highlight.
+/// Colours off: everything ink, the header's outline (and, on the shared
+/// atlas, the āyah circles) in the ornament colour, its green and gold not
+/// drawn. On: each part in its rule's colour, the header and circles as
+/// printed (black outline, green, gold, labels in the paper's colour).
+int pageSpriteColour(OriginalPageSpec s, OriginalPageData d, int i) {
+  final ink = s.ink.toARGB32();
+  if (!d.coloured) return ink;
+  final on = s.tajwid;
+  final layer = d.pageLayer[i];
+  if (layer >= SpriteLayer.firstRule && layer <= SpriteLayer.lastRule) {
+    return on == null ? ink : on[layer - SpriteLayer.firstRule].toARGB32();
+  }
+  return switch (layer) {
+    SpriteLayer.ink => d.pageOrnament[i] == 1 && on == null ? s.ornament.toARGB32() : ink,
+    SpriteLayer.headerGreen => on == null ? 0 : kPrintHeaderGreen.toARGB32(),
+    SpriteLayer.headerGold => on == null ? 0 : kPrintHeaderGold.toARGB32(),
+    SpriteLayer.headerLabel => on == null ? ink : s.paper.toARGB32(),
+    _ => ink,
+  };
 }
 
 /// A muṣḥaf page drawn from the print's own atlases: two `drawRawAtlas` calls,
@@ -147,7 +192,8 @@ class RenderOriginalPage extends RenderBox implements MouseTrackerAnnotation {
     if (v.page != old.page ||
         !identical(v.atlas, old.atlas) ||
         v.fitWidth != old.fitWidth ||
-        v.classicCircle != old.classicCircle) {
+        v.classicCircle != old.classicCircle ||
+        v.margins != old.margins) {
       _xforms = null;
       markNeedsLayout();
       markNeedsSemanticsUpdate();
@@ -157,7 +203,7 @@ class RenderOriginalPage extends RenderBox implements MouseTrackerAnnotation {
   }
 
   OriginalPageData get _data =>
-      _spec.atlas.dataOf(_spec.page, classic: _spec.classicCircle);
+      _spec.atlas.dataOf(_spec.page, classic: _spec.classicCircle, margins: _spec.margins);
 
   // ── what it listens to ──
 
@@ -206,23 +252,24 @@ class RenderOriginalPage extends RenderBox implements MouseTrackerAnnotation {
   void performLayout() {
     final d = _data;
     final w = constraints.maxWidth;
-    final full = 15 * d.pitch;
+    // A header on the first or last line, whole: room for what stands out.
+    final full = d.frameH + d.overTop + d.overBottom;
     final double h;
     if (_spec.fitWidth || !constraints.hasBoundedHeight) {
-      _s = w / d.blockW;
+      _s = w / d.frameW;
       h = full * _s;
     } else {
       h = constraints.maxHeight;
-      final byW = w / d.blockW, byH = h / full;
+      final byW = w / d.frameW, byH = h / full;
       _s = byW < byH ? byW : byH;
     }
     size = constraints.constrain(Size(w, h));
     final spare = size.height / _s - full;
-    _extra = d.opening || spare <= 0
+    _extra = !d.spreads || spare <= 0
         ? 0
-        : (spare / 15).clamp(0.0, d.pitch * _maxSpread);
-    _ox = (size.width - d.blockW * _s) / 2;
-    _oy = (size.height - (full + 15 * _extra) * _s) / 2;
+        : (spare / d.lines).clamp(0.0, d.pitch * _maxSpread);
+    _ox = (size.width - d.frameW * _s) / 2;
+    _oy = (size.height - (full + d.lines * _extra) * _s) / 2 + d.overTop * _s;
     _buildXforms(d);
   }
 
@@ -313,10 +360,10 @@ class RenderOriginalPage extends RenderBox implements MouseTrackerAnnotation {
 
   Int32List? _pageColors, _sharedColors;
 
-  int _colourOf(int token, int base) {
+  int _colourOf(int token, int base, {int? hide}) {
     final s = _spec;
     if (token >= 0) {
-      if (s.hideFrom >= 0 && token >= s.hideFrom) return 0;
+      if (s.hideFrom >= 0 && (hide ?? token) >= s.hideFrom) return 0;
       final w = _wordAt(token);
       if (w != null &&
           MushafLineSpec.tokenState(w, s.playAyah, s.playWord, s.reciting) == 1) {
@@ -327,12 +374,17 @@ class RenderOriginalPage extends RenderBox implements MouseTrackerAnnotation {
   }
 
   void _buildColours(OriginalPageData d) {
+    _pageColors = Int32List.fromList([
+      for (var i = 0; i < d.pageToken.length; i++)
+        _colourOf(d.pageToken[i], pageSpriteColour(_spec, d, i), hide: d.pageHideToken[i]),
+    ]);
     final ink = _spec.ink.toARGB32(), ornament = _spec.ornament.toARGB32();
-    _pageColors = Int32List.fromList(
-        [for (final t in d.pageToken) _colourOf(t, ink)]);
+    // With colours on, the header and the āyah circles are as printed:
+    // black.
+    final art = d.coloured && _spec.tajwid != null ? ink : ornament;
     _sharedColors = Int32List.fromList([
       for (var i = 0; i < d.sharedToken.length; i++)
-        _colourOf(d.sharedToken[i], d.sharedOrnament[i] == 1 ? ornament : ink),
+        _colourOf(d.sharedToken[i], d.sharedOrnament[i] != 0 ? art : ink),
     ]);
   }
 
@@ -441,12 +493,20 @@ class RenderOriginalPage extends RenderBox implements MouseTrackerAnnotation {
     if (f.isEmpty) return;
     final colour = fluencyColor(dark: _spec.ink.computeLuminance() > .5);
     final endDrawn = <int>{};
+    // The same place under the words as the marks' lines (_paintMarks).
+    Rect? box(int t) {
+      final r = tokenRect(t);
+      if (r == null) return null;
+      final baseline = r.center.dy + d.pitch * _s * .43 - fs * .42;
+      return fluencyBox(r.left, r.right, baseline, fs);
+    }
+
     for (final (i, t) in d.order.indexed) {
       final w = _wordAt(t);
       if (w == null || w.isMarker) continue;
       final v = f[WordRef.fromGlobal(w.ayah, w.wordIdx).key];
       if (v == null) continue;
-      final r = tokenRect(t);
+      final r = box(t);
       if (r == null) continue;
       Rect? to;
       if (v.pairStart) {
@@ -455,7 +515,7 @@ class RenderOriginalPage extends RenderBox implements MouseTrackerAnnotation {
           j++;
         }
         if (j < d.order.length) {
-          final next = tokenRect(d.order[j]);
+          final next = box(d.order[j]);
           // The pair's join only along one line.
           if (next != null && (next.center.dy - r.center.dy).abs() < r.height / 2) {
             to = next.shift(o);

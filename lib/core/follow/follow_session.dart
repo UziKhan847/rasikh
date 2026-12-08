@@ -451,6 +451,7 @@ class SherpaFollowEngine implements FollowEngine {
         vadPath: '${model.dir}/${FollowModel.vad}',
         wordsText: words.text.join('\n'),
         surahOf: words.surahOf,
+        ayahOf: words.ayahOf,
         windowSeconds: low ? 3 : 4,
       ),
     ], debugName: 'follow');

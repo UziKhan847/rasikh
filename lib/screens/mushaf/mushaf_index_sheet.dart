@@ -43,6 +43,7 @@ Future<void> showMushafIndex(
   ValueListenable<bool>? fromLeft,
   bool focusField = false,
   bool bookmarks = false,
+  ValueListenable<String>? voiceQuery,
 }) async {
   final pick = await showAdaptiveSheet<_Pick>(
     context,
@@ -56,6 +57,7 @@ Future<void> showMushafIndex(
         initial: initial,
         focusField: focusField,
         openBookmarks: bookmarks,
+        voiceQuery: voiceQuery,
         onPage: (p) => Navigator.pop(sheet, (page: p, word: null, start: null)),
         onWord: onWord == null
             ? null
@@ -115,6 +117,10 @@ class MushafIndex extends StatefulWidget {
 
   /// Ready to type a page or a search (a keyboard's way in).
   final bool focusField;
+
+  /// Words said for the search (voice search): put in the field and
+  /// searched as they come.
+  final ValueListenable<String>? voiceQuery;
   final ValueChanged<int> onPage;
   final ValueChanged<WordRef>? onWord;
 
@@ -130,6 +136,7 @@ class MushafIndex extends StatefulWidget {
     this.initial = Division.surah,
     this.openBookmarks = false,
     this.focusField = false,
+    this.voiceQuery,
   });
 
   @override
@@ -181,11 +188,27 @@ class _MushafIndexState extends State<MushafIndex>
       if (mounted) setState(() => _meta = m);
     });
     _warm = Timer(const Duration(milliseconds: 400), () => warmSearch(widget.script));
+    widget.voiceQuery?.addListener(_said);
+    // Words said before it opened (with «ابحث», in one breath).
+    if (widget.voiceQuery?.value case final q? when q.isNotEmpty) {
+      _field.text = q;
+      _query = q;
+    }
+  }
+
+  /// Words said: the field shows them, the search runs on them.
+  void _said() {
+    final q = widget.voiceQuery!.value;
+    if (q.isEmpty || !mounted) return;
+    _debounce?.cancel();
+    _field.value = TextEditingValue(text: q, selection: TextSelection.collapsed(offset: q.length));
+    setState(() => _query = q);
   }
 
   @override
   void dispose() {
     _warm?.cancel();
+    widget.voiceQuery?.removeListener(_said);
     _debounce?.cancel();
     _tab.dispose();
     _field.dispose();

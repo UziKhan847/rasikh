@@ -44,21 +44,35 @@ class TapAndLongPressGestureRecognizer extends TapGestureRecognizer {
     _checkLongPressStart();
   }
 
+  /// Whether the base tap recogniser still holds this pointer's press (it
+  /// lets go only when told the press was cancelled).
+  bool _baseHeld = false;
+
+  /// Lets the base recogniser go of the press, if it still holds it: a
+  /// press it kept would trip it on the next one.
+  void _releaseBase() {
+    if (!_baseHeld) return;
+    _baseHeld = false;
+    super.handlePrimaryPointer(const PointerCancelEvent());
+  }
+
   @override
   void handlePrimaryPointer(PointerEvent event) {
     if (event is PointerUpEvent) {
       if (!_longPressAccepted) {
         _up = event;
         _checkTapUp();
-        super.handlePrimaryPointer(const PointerCancelEvent());
       }
+      _releaseBase();
       _resetTap();
       _resetLongPress();
     } else if (event is PointerCancelEvent) {
+      _baseHeld = false;
       super.handlePrimaryPointer(event);
       _resetLongPress();
       _resetTap();
     } else if (event is PointerDownEvent) {
+      _baseHeld = true;
       _initialButtons = event.buttons;
       _down = event;
     } else if (event is PointerMoveEvent) {
@@ -106,6 +120,16 @@ class TapAndLongPressGestureRecognizer extends TapGestureRecognizer {
       if (_longPressAccepted) _resetLongPress();
     }
     super.resolve(disposition);
+  }
+
+  /// Held and then moved far (a drag over words): the base stops following
+  /// the pointer without its lift — its press let go of here.
+  @override
+  void didStopTrackingLastPointer(int pointer) {
+    _releaseBase();
+    _resetTap();
+    _resetLongPress();
+    super.didStopTrackingLastPointer(pointer);
   }
 
   @override

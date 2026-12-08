@@ -7,6 +7,12 @@ import '../core/fluency/fluency_store.dart';
 /// the gap between its words (each word draws its half); a word split into
 /// stem and attachments, a dot above it.
 
+/// The part of a muṣḥaf line the letters and their signs take, from its
+/// [baseline] at font size [fs]: where the marks go on a page, so they don't
+/// reach the lines above and below (a line's whole height touches both).
+Rect fluencyBox(double left, double right, double baseline, double fs) =>
+    Rect.fromLTRB(left, baseline - fs * 1.02, right, baseline + fs * .42);
+
 /// The marks' colour: amber, a little lighter on a dark page.
 Color fluencyColor({required bool dark}) =>
     dark ? const Color(0xFFE6A84A) : const Color(0xFFC27C12);
@@ -25,7 +31,11 @@ void paintFluency(Canvas canvas, Rect word, FluencyVisual v,
     ..strokeWidth = (fs * .05).clamp(1.2, 2.6);
   if (v.slow) {
     canvas.drawRRect(
-        RRect.fromRectAndRadius(word.inflate(fs * .06), Radius.circular(fs * .2)),
+        RRect.fromRectAndRadius(
+            // Wider than the word, not taller: the lines are close.
+            Rect.fromLTRB(word.left - fs * .06, word.top, word.right + fs * .06,
+                word.bottom + fs * .04),
+            Radius.circular(fs * .2)),
         Paint()..color = color.withValues(alpha: .13));
     final dot = Paint()..color = color;
     final r = (fs * .035).clamp(1.0, 2.2);
@@ -37,7 +47,7 @@ void paintFluency(Canvas canvas, Rect word, FluencyVisual v,
   }
   // The bridge: down from the word's middle to the gap's, where the next
   // word (on its left) takes it up again.
-  final depth = fs * .22, half = fs * .12;
+  final depth = fs * .14, half = fs * .12;
   if (v.pairStart && pairTo != null) {
     final a = Offset(word.center.dx, y - fs * .02);
     final b = Offset(pairTo.center.dx, y - fs * .02);

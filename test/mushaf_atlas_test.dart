@@ -92,9 +92,15 @@ void main() {
           expect(drawn.width, closeTo(natural[i]!, .01), reason: '$where: not stretched');
         }
         expect(drawn.boxes.length, lines[i].words.length, reason: where);
+        // Right to left. A word may tuck a little under the next, as
+        // DigitalKhatt sets them (boxes are each word's ink), and on a
+        // narrowed line an āyah frame keeps its full width between squeezed
+        // words: never by more than 0.3 em.
+        final fs = _spec('uthmani', page, i).fontSize;
         for (var k = 1; k < drawn.boxes.length; k++) {
-          expect(drawn.boxes[k].$2, lessThanOrEqualTo(drawn.boxes[k - 1].$1 + .5),
-              reason: '$where token $k: right to left, no overlap');
+          expect(drawn.boxes[k].$2, lessThanOrEqualTo(drawn.boxes[k - 1].$1 + fs * .3),
+              reason: '$where token $k: right to left');
+          expect(drawn.boxes[k].$1, lessThan(drawn.boxes[k - 1].$1), reason: '$where token $k: in order');
         }
       }
       // Bar the last page's short sūrahs, all but a sūrah's last line
@@ -103,15 +109,16 @@ void main() {
     }
   });
 
-  test('the opening pages are set as the print sets them: row 4 widest, in '
-      'one circle on both pages', () {
+  test('the opening pages are set as DigitalKhatt sets them in the New Madani '
+      'layout: row 4 widest, one block on both pages', () {
     final atlas = MushafAtlas.of('uthmani')!;
     double width(int page, int row) => buildAtlasLine(
             _spec('uthmani', page, row, targetW: 1e6), atlas, 0)
         .width;
-    // Each row's share of the widest, measured off the print.
-    const fatihah = [.508, .699, .899, 1.0, .898, .695, .398];
-    const baqarah = [.697, .899, .996, .902, .695, .398];
+    // Each row's share of the widest, from DigitalKhatt's atlas
+    // (tool/mushaf_atlas/from_dk_atlas.py; its line-width table).
+    const fatihah = [.573, .771, .962, 1.0, .951, .739, .448];
+    const baqarah = [.785, 1.002, 1.016, .977, .755, .454];
     final widest = width(1, 4);
     for (var i = 0; i < 7; i++) {
       expect(width(1, i + 1) / widest, closeTo(fatihah[i], .012), reason: 'Fātiḥah ${i + 1}');
@@ -130,12 +137,12 @@ void main() {
     expect(b.words.any((w) => w.isMarker), isFalse);
     expect(b.words.length, first.words.length - 1);
     expect(b.firstTok, first.firstTok);
-    // As the print: .459 of the widest row.
+    // Fātiḥah's first row without its number: .498 of the widest row.
     final w = buildAtlasLine(
             _spec('uthmani', 2, 1, targetW: 1e6, line: b), atlas, 0)
         .width;
     final widest = buildAtlasLine(_spec('uthmani', 1, 4, targetW: 1e6), atlas, 0).width;
-    expect(w / widest, closeTo(.459, .02));
+    expect(w / widest, closeTo(.498, .02));
     expect(MushafRepo.openingBasmala('uthmani', 3), isNull);
     expect(MushafRepo.openingBasmala('indopak', 2), isNull);
   });

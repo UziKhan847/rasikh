@@ -109,11 +109,11 @@ void main() {
     final picked = <String>[];
     final s = await picker(tester, picked);
 
-    await tester.tap(find.text('Old Madani'));
+    await tester.tap(find.text('Madani 1405'));
     await tester.pumpAndSettle();
-    expect(find.text("Old Madani isn't on this device"), findsOneWidget);
-    expect(find.textContaining('124 MB'), findsOneWidget);
-    expect(find.textContaining('73 MB'), findsOneWidget);
+    expect(find.text("The Madani 1405 edition isn't on this device"), findsOneWidget);
+    expect(find.textContaining('136 MB'), findsOneWidget);
+    expect(find.textContaining('80 MB'), findsOneWidget);
     // (The recommendation once the device's memory has been asked.)
     await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 100)));
     await tester.pump();
@@ -130,7 +130,7 @@ void main() {
 
     await tester.tap(find.byKey(const ValueKey('pack-folder')));
     await tester.pumpAndSettle();
-    expect(find.text("Old Madani isn't on this device"), findsNothing);
+    expect(find.text("The Madani 1405 edition isn't on this device"), findsNothing);
     expect(picked, [kOldMadani]);
     expect(s.packDirs[kOldMadani], lowOnly, reason: 'kept');
     await tester.runAsync(() async {
@@ -141,7 +141,7 @@ void main() {
     expect(MushafPacks.dirs, {kOldMadani: lowOnly}, reason: 'saved, and back on loading');
 
     // Now it's there: picked at once.
-    await tester.tap(find.text('Old Madani'));
+    await tester.tap(find.text('Madani 1405'));
     await tester.pumpAndSettle();
     expect(picked, [kOldMadani, kOldMadani]);
     debugDefaultTargetPlatformOverride = null;
@@ -151,9 +151,9 @@ void main() {
       'greyed out (no prompt with nothing to press)', (tester) async {
     final picked = <String>[];
     await picker(tester, picked);
-    await tester.tap(find.text('Old Madani'));
+    await tester.tap(find.text('Madani 1405'));
     await tester.pumpAndSettle();
-    expect(find.text("Old Madani isn't on this device"), findsNothing);
+    expect(find.text("The Madani 1405 edition isn't on this device"), findsNothing);
     expect(find.byKey(const ValueKey('edition-soon-$kOldMadani')), findsOneWidget);
     expect(picked, isEmpty);
   });
@@ -201,7 +201,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 80));
     }
     expect(s.mushafScript, 'uthmani');
-    expect(find.text("Old Madani's files weren't found"), findsOneWidget);
+    expect(find.text("The Madani 1405 edition's files weren't found"), findsOneWidget);
     expect(find.text('Choose…'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(seconds: 7));

@@ -67,13 +67,13 @@ void main() {
           child: Scaffold(body: MushafEditionPicker(value: 'uthmani', onChanged: picked.add)),
         ),
       ));
-      await tester.tap(find.text('New Madani').last);
+      await tester.tap(find.text('Madani 1422').last);
       await tester.pumpAndSettle();
-      expect(find.text("New Madani isn't on this device"), findsOneWidget);
+      expect(find.text("The Madani 1422 edition isn't on this device"), findsOneWidget);
       expect(find.textContaining('147 MB'), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('pack-folder')));
       await tester.pumpAndSettle();
-      expect(find.text('That folder holds Old Madani, not New Madani.'), findsOneWidget);
+      expect(find.text('That folder holds the Madani 1405 edition, not Madani 1422.'), findsOneWidget);
       expect(picked, isEmpty);
       expect(s.packDirs, isEmpty);
 

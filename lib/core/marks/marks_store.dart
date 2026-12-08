@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:flutter/widgets.dart';
 
+import '../sync/lww_map.dart';
 import 'marks_model.dart';
 import 'marks_persistence.dart';
 import 'word_ref.dart';
@@ -78,8 +79,16 @@ class _BookData {
     _byWord = null;
     _fixByMark = null;
     _linksByMark = null;
+    _fluency = null;
     _visuals.clear();
   }
+
+  /// The fluency marks, oldest first (cached: the same list until a change).
+  List<Mark>? _fluency;
+  List<Mark> get fluency => _fluency ??= [
+        for (final m in marks.values)
+          if (!m.deleted && m.type.isFluency) m
+      ]..sort((a, b) => a.createdAt.compareTo(b.createdAt));
 
   /// Each mark's live links, oldest first.
   Map<String, List<MarkLink>> get linksByMark {
@@ -103,7 +112,7 @@ class _BookData {
     final out = <int, List<Mark>>{};
     var whole = true;
     for (final m in marks.values) {
-      if (m.deleted) continue;
+      if (m.deleted || m.type.isFluency) continue;
       if (!m.isSpan) {
         (out[m.ref.key] ??= []).add(m);
         continue;
@@ -290,6 +299,7 @@ class MarksStore extends ChangeNotifier {
       final me = index['me'];
       if (me is Map) _me = LocalIdentity.fromJson(me.cast<String, dynamic>());
       _activeBookId = index['active'] as String?;
+      _archived = LwwMap.fromJson(index['archived']);
       for (final b in (index['books'] as List? ?? const [])) {
         final book = MarkBook.fromJson((b as Map).cast<String, dynamic>());
         final data = _BookData(book);
@@ -356,6 +366,7 @@ class MarksStore extends ChangeNotifier {
         'wordScheme': wordScheme,
         'me': _me.toJson(),
         if (_activeBookId != null) 'active': _activeBookId,
+        if (!_archived.isEmpty) 'archived': _archived.toJson(),
         'books': [for (final d in _books.values) d.book.toJson()],
       };
 
@@ -401,6 +412,7 @@ class MarksStore extends ChangeNotifier {
   Future<void> reopen(MarksPersistence persistence) async {
     await flush();
     _books.clear();
+    _archived = LwwMap();
     _me = LocalIdentity(id: '');
     _activeBookId = null;
     _ready = false;
@@ -495,8 +507,8 @@ class MarksStore extends ChangeNotifier {
 
   String? get activeBookId {
     final id = _activeBookId;
-    if (id != null && book(id) != null) return id;
-    final all = books;
+    if (id != null && book(id) != null && !isArchived(id)) return id;
+    final all = openBooks;
     return all.isEmpty ? null : all.first.id;
   }
 
@@ -508,12 +520,12 @@ class MarksStore extends ChangeNotifier {
   /// The active book, creating a first one ([defaultName]) if there is none —
   /// no setup screen before the first mark.
   MarkBook ensureActiveBook(String defaultName) =>
-      activeBook ?? createBook(defaultName);
+      activeBook ?? createBook(defaultName, auto: true);
 
-  MarkBook createBook(String name, {bool activate = true}) {
+  MarkBook createBook(String name, {bool activate = true, bool auto = false}) {
     final t = now();
     final b = MarkBook(
-        id: _newId(), name: name.trim(), createdAt: t, clientUpdated: t);
+        id: _newId(), name: name.trim(), createdAt: t, clientUpdated: t, auto: auto);
     _books[b.id] = _BookData(b);
     if (activate) _activeBookId = b.id;
     _changed(b.id, index: true);
@@ -524,6 +536,7 @@ class MarksStore extends ChangeNotifier {
     final b = book(id);
     if (b == null) return;
     b.name = name.trim();
+    b.auto = false;
     b.touch(now());
     _changed(id, index: true);
   }
@@ -532,6 +545,99 @@ class MarksStore extends ChangeNotifier {
     if (book(id) == null || _activeBookId == id) return;
     _activeBookId = id;
     _changed(null, index: true, local: false);
+  }
+
+  // Books put away: hidden from marking, nothing in them lost. Kept apart
+  // from the book: a shared book is put away for oneself only.
+  LwwMap _archived = LwwMap();
+
+  bool isArchived(String id) => _archived.items[id]?.$1 == true;
+
+  /// The books not put away.
+  List<MarkBook> get openBooks => [
+        for (final b in books)
+          if (!isArchived(b.id)) b
+      ];
+
+  void setArchived(String id, bool on) {
+    if (isArchived(id) == on) return;
+    _archived.items[id] = (on ? true : null, now());
+    _changed(null, index: true, local: false);
+    onStateEdit?.call();
+  }
+
+  LwwMap get archivedState => LwwMap({..._archived.items});
+
+  void mergeArchived(LwwMap o) {
+    if (_archived.merge(o).isNotEmpty) _changed(null, index: true, local: false);
+  }
+
+  /// Called when something of the account's own (not in a book) changes.
+  void Function()? onStateEdit;
+
+  /// Nothing in it: no marks, no sessions.
+  bool isBookEmpty(String id) {
+    final d = _books[id];
+    if (d == null) return true;
+    return d.marks.values.every((m) => m.deleted) &&
+        d.sessions.values.every((s) => s.deleted);
+  }
+
+  int markCount(String id) =>
+      _books[id]?.marks.values.where((m) => !m.deleted).length ?? 0;
+
+  /// Books with something in them.
+  List<MarkBook> get filledBooks => [
+        for (final b in books)
+          if (!isBookEmpty(b.id)) b
+      ];
+
+  int _lastEdit(_BookData d) => d.marks.values
+      .fold(d.book.createdAt, (t, m) => m.createdAt > t ? m.createdAt : t);
+
+  /// The book the app made for a first mark, still empty, when the account
+  /// has others: gone, the one last marked in is open instead.
+  void dropEmptyAutoBook() {
+    final b = activeBook;
+    if (b == null || !b.auto || b.synced || !isBookEmpty(b.id)) return;
+    final others = [
+      for (final o in openBooks)
+        if (o.id != b.id) o
+    ];
+    if (others.isEmpty) return;
+    _books.remove(b.id);
+    _dirtyFiles.add(_bookFile(b.id));
+    others.sort((x, y) => _lastEdit(_books[y.id]!).compareTo(_lastEdit(_books[x.id]!)));
+    _activeBookId = others.first.id;
+    _changed(null, index: true, local: false);
+  }
+
+  /// Opened on an empty book while another has marks: that one instead.
+  void openFilledBook() {
+    final id = activeBookId;
+    if (id == null || !isBookEmpty(id)) return;
+    final full = [
+      for (final b in openBooks)
+        if (!isBookEmpty(b.id)) b
+    ]..sort((x, y) => _lastEdit(_books[y.id]!).compareTo(_lastEdit(_books[x.id]!)));
+    if (full.isNotEmpty) setActiveBook(full.first.id);
+  }
+
+  /// How many records (books among them) the server doesn't have as they are
+  /// here — one it refused counts too.
+  int get unsyncedCount {
+    var n = 0;
+    for (final d in _books.values) {
+      if (d.book.auto && !d.book.synced && isBookEmpty(d.book.id)) continue;
+      if (d.book.myRole == BookRole.owner && (d.book.dirty || !d.book.synced)) n++;
+      for (final kind in MarkKinds.all) {
+        for (final id in d.recordMap(kind).keys) {
+          final r = d.find(kind, id)!;
+          if (r.dirty || (r.serverUpdated == null && !r.deleted)) n++;
+        }
+      }
+    }
+    return n;
   }
 
   /// Deletes a book and everything in it. A synced book leaves a tombstone so
@@ -673,7 +779,7 @@ class MarksStore extends ChangeNotifier {
   /// (Breath marks aren't marks: see [breathAt].)
   Iterable<Mark> marksOf(String bookId) =>
       (_books[bookId]?.marks.values ?? const <Mark>[])
-          .where((m) => !m.deleted && !m.type.isBreath);
+          .where((m) => !m.deleted && !m.type.isBreath && !m.type.isFluency);
   Iterable<MarkFix> fixesOf(String bookId) =>
       (_books[bookId]?.fixes.values ?? const <MarkFix>[]).where((f) => !f.deleted);
   Iterable<MarkComment> commentsOf(String bookId) =>
@@ -686,6 +792,27 @@ class MarksStore extends ChangeNotifier {
     return all.any((m) => m.type.isBreath)
         ? [for (final m in all) if (!m.type.isBreath) m]
         : all;
+  }
+
+  /// [bookId]'s fluency marks, oldest first: the same list until they change.
+  List<Mark> fluencyOf(String bookId) => _books[bookId]?.fluency ?? const [];
+
+  /// Adds one: what it's of goes in [detail].
+  void addFluency(String bookId, WordRef ref, MarkType type, String detail, int createdAt) {
+    final t = now();
+    final m = Mark(
+      id: _newId(),
+      bookId: bookId,
+      ref: ref,
+      type: type,
+      comment: detail,
+      authorId: authorId,
+      authorName: _me.displayName,
+      createdAt: createdAt,
+      clientUpdated: t,
+    );
+    _data(bookId).marks[m.id] = m;
+    _changed(bookId);
   }
 
   /// The breath marks on one word (oldest first).
@@ -1326,6 +1453,184 @@ class MarksStore extends ChangeNotifier {
               {'book': d.book.toJson(), ...d.toJson()..remove('cursors')}
         ],
       };
+
+  /// The books in an [exportJson] payload, checked: a [FormatException] if
+  /// it isn't one this app can read.
+  static List<Map<String, dynamic>> readBooks(Object? j) {
+    if (j is! Map || j['books'] is! List || (j['wordScheme'] ?? wordScheme) != wordScheme) {
+      throw const FormatException('not a mark book');
+    }
+    try {
+      return [
+        for (final raw in j['books'] as List)
+          () {
+            final b = (raw as Map).cast<String, dynamic>();
+            MarkBook.fromJson((b['book'] as Map).cast<String, dynamic>());
+            for (final r in (b['sessions'] as List? ?? const [])) {
+              RecitationSession.fromJson((r as Map).cast());
+            }
+            for (final r in (b['marks'] as List? ?? const [])) {
+              Mark.fromJson((r as Map).cast());
+            }
+            for (final r in (b['fixes'] as List? ?? const [])) {
+              MarkFix.fromJson((r as Map).cast());
+            }
+            for (final r in (b['comments'] as List? ?? const [])) {
+              MarkComment.fromJson((r as Map).cast());
+            }
+            for (final r in (b['links'] as List? ?? const [])) {
+              MarkLink.fromJson((r as Map).cast());
+            }
+            return b;
+          }()
+      ];
+    } on FormatException {
+      rethrow;
+    } catch (_) {
+      throw const FormatException('not a mark book');
+    }
+  }
+
+  static const _recordLists = ['sessions', 'marks', 'fixes', 'comments', 'links'];
+
+  /// One of [readBooks]' books as a new book of one's own, named [name]:
+  /// every id new (the original may be on a server, or here), every record
+  /// one's own (the server takes no one else's) — who made a mark is still
+  /// written on it.
+  MarkBook addCopy(Map<String, dynamic> raw, {String? name, bool activate = true}) {
+    final ids = <String, String>{};
+    final lists = <String, List<Map<String, dynamic>>>{
+      for (final k in _recordLists)
+        k: [
+          for (final r in (raw[k] as List? ?? const []))
+            if ((r as Map)['del'] != true) r.cast<String, dynamic>()
+        ]
+    };
+    final from = (raw['book'] as Map).cast<String, dynamic>();
+    ids[from['id'] as String] = _newId();
+    for (final l in lists.values) {
+      for (final r in l) {
+        ids[r['id'] as String] = _newId();
+      }
+    }
+    final t = now();
+    final b = MarkBook(
+        id: ids[from['id']]!,
+        name: (name ?? from['name'] as String? ?? '').trim(),
+        createdAt: (from['createdAt'] as num?)?.toInt() ?? t,
+        clientUpdated: t);
+    final d = _BookData(b);
+    Map<String, dynamic> copy(String kind, Map<String, dynamic> r) {
+      final c = {...r}
+        ..remove('su')
+        ..['dirty'] = true
+        ..['id'] = ids[r['id']]
+        ..['book'] = b.id;
+      for (final k in const ['mark', 'session']) {
+        final v = c[k];
+        if (v is! String) continue;
+        final to = ids[v];
+        to == null && k == 'session' ? c.remove(k) : c[k] = to ?? v;
+      }
+      for (final k in const ['author', 'by']) {
+        if (c.containsKey(k)) c[k] = authorId;
+      }
+      if (kind == 'sessions') c['end'] ??= c['start'];
+      return c;
+    }
+
+    d.readJson({
+      for (final e in lists.entries) e.key: [for (final r in e.value) copy(e.key, r)]
+    });
+    _books[b.id] = d;
+    if (activate) _activeBookId = b.id;
+    _changed(b.id, index: true);
+    return b;
+  }
+
+  /// The marks of [raw] (one of [readBooks]' books) added to the book
+  /// [bookId], each with its fix, replies and links — but not one it already
+  /// has (the same words and kind). Every id new; [authorId] as their author.
+  /// How many marks were added.
+  int addInto(Map<String, dynamic> raw, String bookId) {
+    final d = _books[bookId];
+    if (d == null) return 0;
+    String same(Mark m) => '${m.ref.key}-${m.isSpan ? m.to!.key : null}-${m.type.code}';
+    final have = {for (final m in d.marks.values) if (!m.deleted) same(m)};
+    final ids = <String, String>{};
+    final marks = <Map<String, dynamic>>[];
+    for (final r in (raw['marks'] as List? ?? const [])) {
+      final j = (r as Map).cast<String, dynamic>();
+      if (j['del'] == true) continue;
+      if (!have.add(same(Mark.fromJson(j)))) continue;
+      ids[j['id'] as String] = _newId();
+      marks.add(j);
+    }
+    if (marks.isEmpty) return 0;
+    Map<String, dynamic> copy(Map<String, dynamic> r) {
+      final c = {...r}
+        ..remove('su')
+        ..remove('session')
+        ..['dirty'] = true
+        ..['id'] = ids[r['id']] ?? _newId()
+        ..['book'] = bookId;
+      if (c['mark'] is String) c['mark'] = ids[c['mark']];
+      for (final k in const ['author', 'by']) {
+        if (c.containsKey(k)) c[k] = authorId;
+      }
+      return c;
+    }
+
+    List<Map<String, dynamic>> along(String k) => [
+          for (final r in (raw[k] as List? ?? const []))
+            if ((r as Map)['del'] != true && ids.containsKey(r['mark'])) copy(r.cast())
+        ];
+    d.readJson({
+      'marks': [for (final m in marks) copy(m)],
+      'fixes': along('fixes'),
+      'comments': along('comments'),
+      'links': along('links'),
+    });
+    d.invalidate();
+    _changed(bookId, index: true);
+    return marks.length;
+  }
+
+  /// Everything in [o] merged in (the same account's, from another place on
+  /// this device). What the server has of it is still known to be there.
+  Future<void> absorb(MarksStore o) async {
+    for (final d in o._books.values) {
+      final cur = _books[d.book.id];
+      if (cur == null) {
+        _books[d.book.id] = _BookData(MarkBook.fromJson(d.book.toJson()))
+          ..readJson((jsonDecode(jsonEncode(d.toJson())) as Map).cast<String, dynamic>());
+      } else {
+        for (final kind in MarkKinds.all) {
+          for (final e in d.recordMap(kind).entries) {
+            final have = cur.find(kind, e.key), inc = d.find(kind, e.key)!;
+            if (have == null || _wins(have, inc)) cur.put(kind, e.value);
+          }
+        }
+        // Pulled again from the start: merging it twice changes nothing.
+        cur.cursors.clear();
+      }
+      _dirtyFiles.add(_bookFile(d.book.id));
+    }
+    if (_me.accountId == null && o._me.accountId != null) _me = o._me;
+    _activeBookId ??= o._activeBookId;
+    _archived.merge(o._archived);
+    _changed(null, index: true, local: false);
+    for (final id in _books.keys) {
+      _books[id]!.invalidate();
+    }
+    await flush();
+  }
+
+  /// How many live records a [readBooks] book holds.
+  static int countOf(Map<String, dynamic> raw) => [
+        for (final k in _recordLists)
+          (raw[k] as List? ?? const []).where((r) => (r as Map)['del'] != true).length
+      ].fold(0, (a, b) => a + b);
 
   /// Merges an [exportJson] payload (never replaces what's here).
   MergeResult importJson(Map<String, dynamic> j) {

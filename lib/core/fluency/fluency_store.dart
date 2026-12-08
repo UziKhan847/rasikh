@@ -5,6 +5,8 @@ import 'dart:typed_data';
 import 'package:flutter/widgets.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../marks/marks_model.dart';
+import '../marks/marks_store.dart';
 import '../marks/word_ref.dart';
 import '../settings.dart' show ProgressStore;
 
@@ -13,7 +15,10 @@ import '../settings.dart' show ProgressStore;
 /// words split into stem and attachments — each a card to flash until it's
 /// read instantly — and the plan's sessions and cold reads.
 ///
-/// Per profile, like progress ([ProgressStore.profileSuffix]); not synced.
+/// The marks are the active mark book's ([FluencyStore.bind]): another book,
+/// other marks, and they go wherever it goes. The rest — cards, sessions,
+/// cold reads — is the account's, like progress ([ProgressStore.profileSuffix]),
+/// and not synced.
 
 /// What a fluency mark is.
 enum FluencyKind { word, pair, chunk }
@@ -220,7 +225,134 @@ class FluencyStore extends ChangeNotifier {
   static const keyBase = 'fluency.v1';
   static String get _key => '$keyBase${ProgressStore.profileSuffix}';
 
+  /// Those on screen: the book's, once bound to one.
   final Map<String, FluencyMark> _marks = {};
+
+  MarksStore? _book;
+  String Function()? _bookName;
+
+  /// The list [_marks] was read from.
+  List<Mark>? _readFrom;
+
+  /// Kept here from before they were the book's: moved there once it's open.
+  List<FluencyMark> _legacy = [];
+
+  /// The marks are [book]'s active book's from here on. [name]: what a first
+  /// book is called, if one has to be made.
+  void bind(MarksStore book, {required String Function() name}) {
+    _book?.removeListener(_onBook);
+    _book = book..addListener(_onBook);
+    _bookName = name;
+    _readFrom = null;
+    _onBook();
+  }
+
+  /// The book the marks are in (null: none yet, or not bound).
+  String? get bookId => _book?.ready == true ? _book!.activeBookId : null;
+
+  bool _moving = false;
+
+  void _moveLegacy() {
+    final b = _book;
+    if (b == null || !b.ready || !_loaded || _legacy.isEmpty || _moving) return;
+    _moving = true;
+    final open = b.activeBook;
+    final own = open != null && open.myRole == BookRole.owner
+        ? open
+        : b.openBooks.where((x) => x.myRole == BookRole.owner).firstOrNull ??
+            b.createBook(_bookName!(), activate: open == null, auto: true);
+    final have = {for (final m in b.fluencyOf(own.id)) _fromMark(m)?.id};
+    for (final m in _legacy) {
+      if (have.add(m.id)) b.addFluency(own.id, m.ref, _typeOf(m.kind), _detail(m), m.addedAt);
+    }
+    final key = _loadedKey;
+    // On disk there before it's off it here.
+    unawaited(b.flush().then((_) {
+      if (_loadedKey != key) return null;
+      _legacy = [];
+      return flush();
+    }).whenComplete(() => _moving = false));
+  }
+
+  static MarkType _typeOf(FluencyKind k) => switch (k) {
+        FluencyKind.word => MarkType.fluencySlow,
+        FluencyKind.pair => MarkType.fluencyPair,
+        FluencyKind.chunk => MarkType.fluencyChunk,
+      };
+
+  static String _detail(FluencyMark m) => jsonEncode({
+        'f': m.form,
+        if (m.join.isNotEmpty) 'j': m.join,
+        if (m.prefix > 0) 'p': m.prefix,
+        if (m.suffix > 0) 's': m.suffix,
+      });
+
+  static FluencyMark? _fromMark(Mark m) {
+    try {
+      final j = jsonDecode(m.comment) as Map;
+      return FluencyMark(
+        kind: switch (m.type) {
+          MarkType.fluencyPair => FluencyKind.pair,
+          MarkType.fluencyChunk => FluencyKind.chunk,
+          _ => FluencyKind.word,
+        },
+        ref: m.ref,
+        form: j['f'] as String,
+        join: j['j'] as String? ?? '',
+        prefix: (j['p'] as num?)?.toInt() ?? 0,
+        suffix: (j['s'] as num?)?.toInt() ?? 0,
+        addedAt: m.createdAt,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  void _onBook() {
+    final b = _book;
+    if (b == null) return;
+    if (b.ready) _moveLegacy();
+    final id = bookId;
+    final from = id == null ? const <Mark>[] : b.fluencyOf(id);
+    final was = _readFrom;
+    if (identical(from, was)) return;
+    _readFrom = from;
+    // The book changed, but not these in it.
+    if (was != null &&
+        was.length == from.length &&
+        [for (var i = 0; i < from.length; i++) identical(from[i], was[i])].every((x) => x)) {
+      return;
+    }
+    _marks.clear();
+    for (final m in from) {
+      final f = _fromMark(m);
+      if (f != null) _marks[f.id] = f;
+    }
+    _visuals = null;
+    notifyListeners();
+  }
+
+  /// [id] made [m] (null: taken off) — in [book] (the open one, if not
+  /// given), or here if there's no book to be in.
+  void _put(String id, FluencyMark? m, [String? book]) {
+    final b = _book;
+    if (b == null) {
+      m == null ? _marks.remove(id) : _marks[id] = m;
+      _changed(marks: true);
+      return;
+    }
+    if (!b.ready) return;
+    final into = book ?? b.ensureActiveBook(_bookName!()).id;
+    final role = b.book(into)?.myRole;
+    if (role == null || !role.canMark) return;
+    for (final old in b.fluencyOf(into).toList()) {
+      if (_fromMark(old)?.id != id) continue;
+      // Another's mark is only the book's owner's to take off.
+      if (old.authorId != b.authorId && role != BookRole.owner) return;
+      b.deleteMark(old);
+    }
+    if (m != null) b.addFluency(into, m.ref, _typeOf(m.kind), _detail(m), m.addedAt);
+  }
   final Map<String, CardProgress> _cards = {};
   final List<ColdRead> _coldReads = [];
 
@@ -262,6 +394,8 @@ class FluencyStore extends ChangeNotifier {
     _loaded = true;
     _visuals = null;
     notifyListeners();
+    _readFrom = null;
+    _onBook();
   }
 
   /// Another profile's: what's pending saved, then theirs loaded.
@@ -272,6 +406,7 @@ class FluencyStore extends ChangeNotifier {
 
   void _clear() {
     _marks.clear();
+    _legacy = [];
     _cards.clear();
     _coldReads.clear();
     _sessions.clear();
@@ -281,7 +416,10 @@ class FluencyStore extends ChangeNotifier {
   }
 
   Map<String, Object?> toJson() => {
-        'marks': [for (final m in _marks.values) m.toJson()],
+        // (Bound: they're in the book.)
+        'marks': [
+          for (final m in _book == null ? _marks.values : _legacy) m.toJson()
+        ],
         'cards': {for (final e in _cards.entries) e.key: e.value.toJson()},
         'cold': [for (final c in _coldReads) c.toJson()],
         'sessions': {for (final e in _sessions.entries) '${e.key}': e.value.toList()},
@@ -293,6 +431,7 @@ class FluencyStore extends ChangeNotifier {
   void _fromJson(Map<String, dynamic> j) {
     for (final m in (j['marks'] as List? ?? const [])) {
       final mark = FluencyMark.fromJson((m as Map).cast());
+      _legacy.add(mark);
       _marks[mark.id] = mark;
     }
     ((j['cards'] as Map?) ?? const {}).forEach((k, v) {
@@ -319,6 +458,8 @@ class FluencyStore extends ChangeNotifier {
     if (j != null) _fromJson(j);
     _visuals = null;
     notifyListeners();
+    _readFrom = null;
+    _onBook();
     await flush();
   }
 
@@ -340,6 +481,7 @@ class FluencyStore extends ChangeNotifier {
 
   @override
   void dispose() {
+    _book?.removeListener(_onBook);
     _saveTimer?.cancel();
     super.dispose();
   }
@@ -356,11 +498,18 @@ class FluencyStore extends ChangeNotifier {
         for (final k in FluencyKind.values) FluencyMark.idOf(k, ref): _marks[FluencyMark.idOf(k, ref)],
       };
 
-  /// Puts back [snap]; returns how they were (for redo).
-  Map<String, FluencyMark?> restoreSnapshot(Map<String, FluencyMark?> snap) {
-    final back = {for (final id in snap.keys) id: _marks[id]};
-    snap.forEach((id, m) => m == null ? _marks.remove(id) : _marks[id] = m);
-    _changed(marks: true);
+  /// Puts back [snap], in the book it was taken from ([book]); returns how
+  /// they were (for redo).
+  Map<String, FluencyMark?> restoreSnapshot(Map<String, FluencyMark?> snap, [String? book]) {
+    final b = _book;
+    final there = b == null || book == null
+        ? _marks
+        : {
+            for (final m in b.fluencyOf(book))
+              ?_fromMark(m)?.id: ?_fromMark(m)
+          };
+    final back = {for (final id in snap.keys) id: there[id]};
+    snap.forEach((id, m) => _put(id, m, book));
     return back;
   }
   bool isSlow(WordRef ref) => markAt(FluencyKind.word, ref) != null;
@@ -368,20 +517,22 @@ class FluencyStore extends ChangeNotifier {
   /// Marks [ref] not fluent, or unmarks it.
   void toggleSlow(WordRef ref, String form) {
     final id = FluencyMark.idOf(FluencyKind.word, ref);
-    if (_marks.remove(id) == null) {
-      _marks[id] = FluencyMark(kind: FluencyKind.word, ref: ref, form: form, addedAt: now());
-    }
-    _changed(marks: true);
+    _put(
+        id,
+        _marks.containsKey(id)
+            ? null
+            : FluencyMark(kind: FluencyKind.word, ref: ref, form: form, addedAt: now()));
   }
 
   /// Pairs [ref] with the word after it, or unpairs it ([form]: both).
   void togglePair(WordRef ref, String form, String join) {
     final id = FluencyMark.idOf(FluencyKind.pair, ref);
-    if (_marks.remove(id) == null) {
-      _marks[id] = FluencyMark(
-          kind: FluencyKind.pair, ref: ref, form: form, join: join, addedAt: now());
-    }
-    _changed(marks: true);
+    _put(
+        id,
+        _marks.containsKey(id)
+            ? null
+            : FluencyMark(
+                kind: FluencyKind.pair, ref: ref, form: form, join: join, addedAt: now()));
   }
 
   /// Sets [ref]'s split ([prefix] and [suffix] letters of [form]); both
@@ -389,17 +540,18 @@ class FluencyStore extends ChangeNotifier {
   void setChunk(WordRef ref, String form, int prefix, int suffix) {
     final id = FluencyMark.idOf(FluencyKind.chunk, ref);
     if (prefix <= 0 && suffix <= 0) {
-      _marks.remove(id);
+      _put(id, null);
     } else {
-      _marks[id] = FluencyMark(
-          kind: FluencyKind.chunk,
-          ref: ref,
-          form: form,
-          prefix: prefix,
-          suffix: suffix,
-          addedAt: _marks[id]?.addedAt ?? now());
+      _put(
+          id,
+          FluencyMark(
+              kind: FluencyKind.chunk,
+              ref: ref,
+              form: form,
+              prefix: prefix,
+              suffix: suffix,
+              addedAt: _marks[id]?.addedAt ?? now()));
     }
-    _changed(marks: true);
   }
 
   Map<int, FluencyVisual>? _visuals;

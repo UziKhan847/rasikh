@@ -30,7 +30,42 @@ class MushafMarksLayer implements MushafMarksSource {
   final Map<int, _Signal> _pages = {};
 
   @override
-  Map<int, MarkVisual> get visuals => _visuals;
+  Map<int, MarkVisual> get visuals => _withPreview ??= _preview.isEmpty
+      ? _visuals
+      : {..._visuals, for (final k in _preview) k: _previewLook};
+
+  // ── a mark being made (Shift and a drag): its words shown as it will be ──
+
+  Set<int> _preview = const {};
+  MarkVisual _previewLook = const MarkVisual(open: MarkType.mistake);
+  Map<int, MarkVisual>? _withPreview;
+
+  /// [keys] (WordRef keys) drawn as a mark of [type] until cleared; only
+  /// the pages whose words changed repaint.
+  void setPreview(Set<int> keys, {MarkType type = MarkType.mistake}) {
+    final look = MarkVisual(open: type);
+    if (setEquals(keys, _preview) && look == _previewLook) return;
+    final touched = {...keys.difference(_preview), ..._preview.difference(keys)};
+    if (look != _previewLook) touched.addAll(keys);
+    _preview = keys;
+    _previewLook = look;
+    _withPreview = null;
+    _pingKeys(touched);
+  }
+
+  void clearPreview() => setPreview(const {});
+
+  void _pingKeys(Iterable<int> keys) {
+    final pages = <int>{};
+    for (final key in keys) {
+      final r = WordRef.fromKey(key);
+      final t = MushafRepo.tokenOf(_script, r.globalAyah, r.word0);
+      if (t >= 0) pages.add(MushafRepo.pageOfToken(_script, t));
+    }
+    for (final p in pages) {
+      _pages[p]?.ping();
+    }
+  }
 
   FluencyStore? _fluencyStore;
   Map<int, FluencyVisual> _fluency = const {};
@@ -105,6 +140,7 @@ class MushafMarksLayer implements MushafMarksSource {
     if (identical(next, _visuals) && !all) return;
     final old = _visuals;
     _visuals = next;
+    _withPreview = null;
     if (all) {
       for (final s in _pages.values) {
         s.ping();

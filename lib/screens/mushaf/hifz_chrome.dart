@@ -41,6 +41,8 @@ extension _HifzChrome on _MushafPageScreenState {
         // view switch.
         final switchInBand =
             !layout.landscape && s.immersive && pad.top >= _kSwitchBand;
+        _tajwidInBand = (switchInBand || layout.landscape) &&
+            (_script == kOldMadani || hasPrintMargins(_script));
         final spread = layout.landscape && layout.pages == 'two';
         _setPhoneSpread(spread);
         _setLandscape(layout.landscape && c.maxHeight < 520);
@@ -214,6 +216,15 @@ extension _HifzChrome on _MushafPageScreenState {
                   right: c.maxWidth / 2 + _kPageNumberHalf,
                   child: Center(child: _bookmarkChip(paper, _pendingPage ?? _page)),
                 ),
+                // The print's toggle (1405's colours, Indo-Pak's margins), across
+                // the camera from the bookmark.
+                if (_tajwidInBand)
+                  Positioned(
+                    top: 0,
+                    height: pad.top,
+                    left: c.maxWidth / 2 + _kPageNumberHalf,
+                    child: Center(child: _printChip(paper, s)),
+                  ),
               ],
               if (layout.landscape || switchInBand)
                 Positioned(
@@ -237,6 +248,11 @@ extension _HifzChrome on _MushafPageScreenState {
                                 padding: const EdgeInsets.only(right: 2),
                                 child: chip,
                               ),
+                            ],
+                            // The print's toggle, over the bookmarks.
+                            if (_tajwidInBand) ...[
+                              const SizedBox(height: 8),
+                              _printChip(paper, s),
                             ],
                             // The bookmarks, a tap away.
                             const SizedBox(height: 8),
@@ -639,6 +655,32 @@ extension _HifzChrome on _MushafPageScreenState {
     );
   }
 
+  /// B: the page in view bookmarked (or not). Two pages in view: which
+  /// one is asked — both shown, the right page on the right; a click, or
+  /// → / ←, picks it.
+  Future<void> _bookmarkKey() async {
+    final s = SettingsScope.of(context);
+    final prog = ProgressScope.read(context);
+    final page = _pendingPage ?? _page;
+    final spread = (_desktop && _view(s) == 'spread') || _phoneSpread;
+    final first = spread ? _spreadStart(page) : page;
+    final second = first + 1;
+    if (!spread || second > MushafRepo.pageCountSync(_script)) {
+      prog.togglePageBookmark(_script, page);
+      return;
+    }
+    final chosen = await showDialog<int>(
+      context: context,
+      builder: (d) => _BookmarkWhich(
+        right: first,
+        left: second,
+        surahOf: (p) => _tnames[MushafRepo.firstVerseOfPage(_script, p).$1] ?? '',
+        marked: (p) => prog.isPageBookmarked(_script, p),
+      ),
+    );
+    if (chosen != null && mounted) prog.togglePageBookmark(_script, chosen);
+  }
+
   Widget _bookmarkChip(MushafPaper paper, int page) {
     final prog = ProgressScope.read(context);
     return ValueListenableBuilder<int>(
@@ -658,13 +700,38 @@ extension _HifzChrome on _MushafPageScreenState {
     );
   }
 
+  /// The print's own toggle: Madani 1405's tajwīd colours, or the
+  /// Indo-Pak print's border and margins.
+  Widget _printChip(MushafPaper paper, AppSettings s) =>
+      hasPrintMargins(_script) ? _marginsChip(paper, s) : _tajwidChip(paper, s);
+
+  /// The Indo-Pak print's border and margins, on or off.
+  Widget _marginsChip(MushafPaper paper, AppSettings s) => _headerChip(
+        paper,
+        Icons.crop_free_rounded,
+        context.l10n.printMargins,
+        (_) => s.update(() => s.mushafMargins = !s.mushafMargins),
+        on: s.mushafMargins,
+        key: const ValueKey('margins-chip'),
+      );
+
+  /// Madani 1405's tajwīd colours, on or off.
+  Widget _tajwidChip(MushafPaper paper, AppSettings s) => _headerChip(
+        paper,
+        AppIcons.tajweed,
+        context.l10n.tajwidColors,
+        (_) => s.update(() => s.mushafTajwid = !s.mushafTajwid),
+        on: s.mushafTajwid,
+        key: const ValueKey('tajwid-chip'),
+      );
+
   /// Who's reading, a click from anyone else (none without profiles).
   Widget? _profileChip(MushafPaper paper) {
     if (ProfileScope.maybeOf(context) == null) return null;
     return Padding(
       padding: const EdgeInsets.only(left: 2),
       child: _headerChip(paper, AppIcons.person, context.l10n.prfSwitch,
-          (anchor) => showProfileMenu(context, anchor),
+          (anchor) => showAccountMenu(context, anchor, marking: _marking),
           key: const ValueKey('profile-chip')),
     );
   }
@@ -873,8 +940,8 @@ extension _HifzChrome on _MushafPageScreenState {
         : DockItem(
             inMenu: true,
             icon: AppIcons.person,
-            tooltip: l.prfTitle,
-            onTap: fold((_) => showProfilesSheet(context)),
+            tooltip: l.acTitle,
+            onTap: fold((_) => showAccountScreen(context)),
           );
     final settings = DockItem(
       inMenu: true,
@@ -882,7 +949,7 @@ extension _HifzChrome on _MushafPageScreenState {
       tooltip: _tip(l.settings, KeyAction.settings),
       onTap: fold((_) => openSection(context, AppSection.settings, fromLeft: _dockLeftOn)),
       // Holding it: the profiles.
-      onOptions: fold((_) => showProfilesSheet(context)),
+      onOptions: fold((_) => showAccountScreen(context)),
     );
     // Desktop mode's row: what's reached for most comes first, in case it
     // doesn't all fit.
@@ -1605,7 +1672,12 @@ extension _HifzChrome on _MushafPageScreenState {
 
   /// Which muṣḥaf.
   void _hifzEdition(BuildContext anchor, AxisDirection side) => showEditionPopover(context,
-      anchor: anchor, side: side, script: _script, onChanged: _switchScript);
+      anchor: anchor,
+      side: side,
+      script: _script,
+      onChanged: _switchScript,
+      tajwid: _script == kOldMadani && !_tajwidInBand,
+      margins: hasPrintMargins(_script));
 
   // ── View ──
 
@@ -1640,9 +1712,19 @@ extension _HifzChrome on _MushafPageScreenState {
             value: s.showBreath,
             onChanged: (v) => set(() => s.showBreath = v),
           ),
+          if (hasPrintMargins(_script))
+            SwitchListTile(
+              key: const ValueKey('quick-margins'),
+              contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+              dense: true,
+              title: Text(l.printMargins, style: uiStyle(pop, size: 14)),
+              value: s.mushafMargins,
+              onChanged: (v) => set(() => s.mushafMargins = v),
+            ),
           _popoverLabel(pop, l.hzColouring),
-          // (A printed word is one image: it can't colour its letters.)
-          if (isOriginalScript(_script))
+          // (A printed word is one image: only Madani 1405's print has
+          // its colours apart.)
+          if (!canShowTajwid(_script))
             Padding(
               padding: const EdgeInsets.fromLTRB(4, 0, 4, 4),
               child: Text(l.edNoColouring,
@@ -1692,4 +1774,86 @@ DockItem gearItem(BuildContext context, List<DockItem> menu) {
       ...menu.where((d) => d.icon == AppIcons.settings),
     ]),
   );
+}
+
+/// Two pages in view: which to bookmark. The right page on the right, as
+/// the muṣḥaf lies; each says whether it's bookmarked already (then the
+/// choice takes it off).
+class _BookmarkWhich extends StatelessWidget {
+  final int right, left;
+  final String Function(int page) surahOf;
+  final bool Function(int page) marked;
+  const _BookmarkWhich(
+      {required this.right, required this.left, required this.surahOf, required this.marked});
+
+  @override
+  Widget build(BuildContext context) {
+    final l = context.l10n;
+    final p = pal(context);
+    Widget card(int page, String key) {
+      final on = marked(page);
+      return Expanded(
+        child: Material(
+          color: on ? p.accSoft : p.card,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+            side: BorderSide(color: on ? p.acc : p.line2),
+          ),
+          child: InkWell(
+            key: ValueKey('bookmark-which-$key'),
+            borderRadius: BorderRadius.circular(14),
+            onTap: () => Navigator.pop(context, page),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 18, horizontal: 10),
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                Icon(on ? AppIcons.bookmarkFilled : AppIcons.bookmark,
+                    color: on ? p.acc : p.ink3, size: 26),
+                const SizedBox(height: 8),
+                Text(l.pageN(page),
+                    style: uiStyle(context, size: 16, weight: FontWeight.w700, color: p.ink)),
+                const SizedBox(height: 2),
+                Text(surahOf(page),
+                    textAlign: TextAlign.center,
+                    style: uiStyle(context, size: 12.5, color: p.ink3)),
+                const SizedBox(height: 6),
+                Text(on ? l.removeBookmark : l.bmBookmark,
+                    textAlign: TextAlign.center,
+                    style: uiStyle(context, size: 12, weight: FontWeight.w600,
+                        color: on ? p.acc : p.ink2)),
+              ]),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Focus(
+      autofocus: true,
+      onKeyEvent: (_, e) {
+        if (e is! KeyDownEvent) return KeyEventResult.ignored;
+        if (e.logicalKey == LogicalKeyboardKey.arrowRight) {
+          Navigator.pop(context, right);
+          return KeyEventResult.handled;
+        }
+        if (e.logicalKey == LogicalKeyboardKey.arrowLeft) {
+          Navigator.pop(context, left);
+          return KeyEventResult.handled;
+        }
+        return KeyEventResult.ignored;
+      },
+      child: AlertDialog(
+        title: Text(l.bmWhich),
+        content: SizedBox(
+          width: 320,
+          child: Row(
+            textDirection: TextDirection.ltr,
+            children: [card(left, 'left'), const SizedBox(width: 12), card(right, 'right')],
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context), child: Text(l.cancel)),
+        ],
+      ),
+    );
+  }
 }

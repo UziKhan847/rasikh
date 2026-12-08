@@ -57,38 +57,85 @@ abstract final class PackInstall {
   /// Downloads [p], checks it, and unpacks it into place. [onProgress]: the
   /// zip's bytes so far, of [PackEntry.bytes].
   static Future<void> install(PackEntry p,
+          {void Function(int done, int total)? onProgress,
+          Future<void>? cancel,
+          bool allowHttp = false}) =>
+      installAll([p], onProgress: onProgress, cancel: cancel, allowHttp: allowHttp);
+
+  /// [packs] (one edition's tiers: an update) together: every zip downloaded
+  /// and checked, then every one unpacked aside and checked, and only then
+  /// all moved in — so the tiers never stand at different versions over
+  /// one pages.json, and a failure anywhere leaves what was here as it was.
+  /// [onProgress]: bytes so far, of them all.
+  static Future<void> installAll(List<PackEntry> packs,
       {void Function(int done, int total)? onProgress,
       Future<void>? cancel,
       bool allowHttp = false}) async {
     final r = root;
     if (r == null) throw StateError('no folder for packs');
-    final zip = File('$r/.downloads/${p.file.split('/').last}');
-    await downloadVerified(p.url, zip,
-        bytes: p.bytes,
-        sha256: p.sha256,
-        client: client,
-        cancel: cancel,
-        allowHttp: allowHttp,
-        onProgress: (d) => onProgress?.call(d, p.bytes));
-
-    final tmp = Directory('$r/.unpack-${p.edition}-${p.tier}');
-    if (tmp.existsSync()) tmp.deleteSync(recursive: true);
-    try {
-      final zipPath = zip.path, tmpPath = tmp.path, tier = p.tier;
-      await Isolate.run(() => _unpack(zipPath, tmpPath, tier));
-      // A pack of the print it says it is, with the tier it says.
-      final (pack, problem) = MushafPacks.check(tmp.path, p.edition);
-      if (pack == null || !pack.tiers.any((t) => t.name == p.tier)) {
-        throw PackRefused('not a ${p.edition} ${p.tier} pack ($problem)');
-      }
-      _moveIn(tmp, Directory('$r/${p.edition}'), p);
-    } finally {
-      if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+    if (packs.isEmpty) return;
+    final total = packs.fold<int>(0, (a, p) => a + p.bytes);
+    var before = 0;
+    final zips = <File>[];
+    for (final p in packs) {
+      final zip = File('$r/.downloads/${p.file.split('/').last}');
+      final from = before;
+      await downloadVerified(p.url, zip,
+          bytes: p.bytes,
+          sha256: p.sha256,
+          client: client,
+          cancel: cancel,
+          allowHttp: allowHttp,
+          onProgress: (d) => onProgress?.call(from + d, total));
+      before += p.bytes;
+      zips.add(zip);
     }
-    if (zip.existsSync()) zip.deleteSync();
+
+    final tmps = <Directory>[];
+    try {
+      for (final (i, p) in packs.indexed) {
+        final tmp = Directory('$r/.unpack-${p.edition}-${p.tier}');
+        if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+        tmps.add(tmp);
+        await _unpackAside(zips[i].path, tmp.path, p.tier);
+        // A pack of the print it says it is, with the tier it says.
+        final (pack, problem) = MushafPacks.check(tmp.path, p.edition);
+        if (pack == null || !pack.tiers.any((t) => t.name == p.tier)) {
+          throw PackRefused('not a ${p.edition} ${p.tier} pack ($problem)');
+        }
+      }
+      for (final (i, p) in packs.indexed) {
+        _moveIn(tmps[i], Directory('$r/${p.edition}'), p);
+      }
+    } finally {
+      for (final t in tmps) {
+        if (t.existsSync()) t.deleteSync(recursive: true);
+      }
+    }
+    for (final z in zips) {
+      if (z.existsSync()) z.deleteSync();
+    }
     MushafPacks.forgetChecks();
     MushafPacks.changes.value++;
   }
+
+  /// The tiers of [edition] downloaded here, with their versions (one with
+  /// no version kept counts as the first: nothing older was ever offered).
+  static Map<OriginalTier, int> installedTiers(String edition) {
+    final d = dirOf(edition);
+    if (d == null || !File('$d/pages.json').existsSync()) return const {};
+    return {
+      for (final t in OriginalTier.values)
+        if (File('$d/${t.name}/mushaf_manifest.bin').existsSync())
+          t: switch (installedVersion(edition, t)) { 0 => 1, final v => v },
+    };
+  }
+
+  /// [_unpack] on another isolate. Its own function: a closure made inside
+  /// [install] would carry all of install's variables along (the caller's
+  /// progress callback, and the screen it holds), which can't be sent.
+  static Future<void> _unpackAside(String zip, String to, String tier) =>
+      Isolate.run(() => _unpack(zip, to, tier));
 
   /// Removes [edition]'s downloaded files.
   static Future<void> remove(String edition) async {

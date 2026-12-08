@@ -1,6 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:rasikh/core/accounts.dart';
 import 'package:rasikh/core/l10n.dart';
+import 'package:rasikh/core/profiles.dart';
+import 'package:rasikh/screens/marks/books_screen.dart';
+import 'package:rasikh/core/settings.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:rasikh/screens/marks/sync_section.dart';
 import 'package:rasikh/core/marks/marks_model.dart';
 import 'package:rasikh/core/marks/marks_persistence.dart';
@@ -258,7 +263,7 @@ void main() {
           store: reciter.store,
           child: SyncScope(
               engine: reciter.engine,
-              child: const SingleChildScrollView(child: SyncSection())),
+              child: BookScreen(bookId: book)),
         ),
       ),
     ));
@@ -275,5 +280,134 @@ void main() {
     await tester.pumpAndSettle();
     await reciter.engine.pause();
     await reciter.store.flush();
+  });
+
+  test('a book of one\'s own syncs by itself; on the second device signed in '
+      'to the same account, in place of its empty one', () async {
+    await reciter.engine.signUp('zayd', 'pw-zayd-1');
+    final book = reciter.store.createBook('Zayd').id;
+    await reciter.engine.syncNow();
+    expect(reciter.store.book(book)!.synced, isTrue);
+    expect(server.invites, isEmpty);
+    listener.store.ensureActiveBook('My marks');
+    await listener.engine.signIn('zayd', 'pw-zayd-1');
+    await listener.engine.syncNow();
+    expect(listener.store.books.single.id, book);
+    expect(listener.store.activeBookId, book);
+    expect(server.books, hasLength(1), reason: 'the empty one not uploaded');
+  });
+
+  testWidgets('Create account: the eye shows both passwords; they must match',
+      (tester) async {
+    tester.view.physicalSize = const Size(900, 1400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    SharedPreferences.setMockInitialValues({});
+    final s = AppSettings();
+    await s.load();
+    s.syncServer = 'https://sync.example.com';
+    final profiles = ProfileStore(persistenceFor: (_) => MemoryMarksPersistence());
+    await profiles.load(s);
+    final b = MemorySyncBackend(server);
+    Accounts.debugBackendFor = (_) async => b;
+    Accounts.debugMoveSession = (_, _) async {};
+    addTearDown(() => Accounts.debugBackendFor = Accounts.debugMoveSession = null);
+    addTearDown(() => ProgressStore.profileSuffix = '');
+    await tester.pumpWidget(SettingsScope(
+      settings: s,
+      child: ProgressScope(progress: ProgressStore(), child: ProfileScope(profiles: profiles, child: MarksScope(
+        store: reciter.store,
+        child: SyncScope(
+          engine: reciter.engine,
+          child: MaterialApp(
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            locale: const Locale('en'),
+            home: Builder(
+                builder: (c) => Scaffold(
+                    body: TextButton(
+                        onPressed: () => showAccountSheet(c, signUp: true),
+                        child: const Text('open')))),
+          ),
+        ),
+      ))),
+    ));
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    Finder field(String label) => find.widgetWithText(TextField, label);
+    bool hidden(String label) =>
+        tester.widget<TextField>(field(label)).obscureText;
+    expect(field('Server address'), findsNothing);
+    expect(hidden('Password') && hidden('Repeat password'), isTrue);
+    await tester.tap(find.byTooltip('Show password').first);
+    await tester.pumpAndSettle();
+    expect(hidden('Password') || hidden('Repeat password'), isFalse);
+    await tester.tap(find.byTooltip('Hide password').first);
+    await tester.pumpAndSettle();
+    expect(hidden('Password'), isTrue);
+
+    await tester.enterText(field('Username'), 'zayd');
+    await tester.enterText(field('Password'), 'pw-zayd-1');
+    await tester.enterText(field('Repeat password'), 'pw-zayd-2');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    expect(find.text("The two passwords don't match."), findsOneWidget);
+    expect(reciter.engine.account, isNull);
+
+    await tester.enterText(field('Repeat password'), 'pw-zayd-1');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    expect(reciter.engine.account, isNotNull);
+    await tester.pumpWidget(const SizedBox());
+    await reciter.engine.pause();
+    await reciter.store.flush();
+  });
+
+  testWidgets('Books: a new one, marking in it, put away, deleted', (tester) async {
+    tester.view.physicalSize = const Size(900, 1600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    SharedPreferences.setMockInitialValues({});
+    final s = AppSettings();
+    await s.load();
+    final st = reciter.store;
+    final first = st.createBook('2026').id;
+    st.addMark(first, w1, MarkType.mistake);
+    await tester.pumpWidget(SettingsScope(
+      settings: s,
+      child: MarksScope(
+        store: st,
+        child: MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          locale: const Locale('en'),
+          home: const BooksScreen(),
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text('1 mark · on this device'), findsOneWidget);
+    await tester.tap(find.text('New book'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'Competition');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    expect(st.activeBook!.name, 'Competition');
+    await tester.tap(find.byKey(ValueKey('book-$first')));
+    await tester.pumpAndSettle();
+    expect(st.activeBookId, first);
+    await tester.tap(find.byKey(ValueKey('book-more-$first')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('book-archive')));
+    await tester.pumpAndSettle();
+    expect(st.activeBook!.name, 'Competition');
+    expect(st.markCount(first), 1);
+    await tester.tap(find.byKey(const ValueKey('book-delete')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('confirm-yes')));
+    await tester.pumpAndSettle();
+    expect(st.books.single.name, 'Competition');
+    await tester.pumpWidget(const SizedBox());
+    await st.flush();
   });
 }

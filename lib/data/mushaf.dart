@@ -23,8 +23,24 @@ const kOldMadani = 'oldmadani';
 /// Old Madani is: `uthmani`'s text and tokens, its own pages and lines.
 const kNewMadaniPrint = 'newmadani';
 
+/// The Indo-Pak print (the 13-line Taj Company muṣḥaf), drawn from its scan's
+/// own page atlases: the Indo-Pak text and tokens, its own pages and lines.
+/// Its pages are whole: shown with their border and margins or without
+/// ([hasPrintMargins]).
+const kIndoPakPrint = 'indopakprint';
+
 /// Whether [script]'s pages are drawn from a print's own page atlases.
-bool isOriginalScript(String script) => script == kOldMadani || script == kNewMadaniPrint;
+bool isOriginalScript(String script) =>
+    script == kOldMadani || script == kNewMadaniPrint || script == kIndoPakPrint;
+
+/// Whether [script]'s pages have a border and margins to show or leave out
+/// (the Indo-Pak print's scans are whole pages; the Madani sets are the
+/// text alone).
+bool hasPrintMargins(String script) => script == kIndoPakPrint;
+
+/// Whether [script]'s page can show tajwīd colours: the text always; of the
+/// prints, Madani 1405 (its set has the colours apart), not 1422.
+bool canShowTajwid(String script) => !isOriginalScript(script) || script == kOldMadani;
 
 /// One physical line on a mushaf page.
 class MushafLine {
@@ -106,7 +122,9 @@ class MushafRepo {
   static String _norm(String s) =>
       s == 'indopak' || isOriginalScript(s) ? s : 'uthmani';
   static String fontFamily(String script) =>
-      _norm(script) == 'indopak' ? 'DigitalKhattIndoPak' : 'DigitalKhattV2';
+      _norm(script) == 'indopak' || script == kIndoPakPrint
+          ? 'DigitalKhattIndoPak'
+          : 'DigitalKhattV2';
 
   /// True for the two DigitalKhatt faces, whose vertical metrics differ enough
   /// from UthmanicHafs' that a line built for one clips the other. The card
@@ -169,12 +187,14 @@ class MushafRepo {
     final s = _norm(script);
     final cached = _data[s];
     if (cached != null) return cached;
-    final txtFile = s == 'indopak' ? 'mushaf_i_text.json' : 'mushaf_u_text.json';
-    // Old Madani: the same text and tokens, on the old print's pages and lines.
+    final txtFile =
+        s == 'indopak' || s == kIndoPakPrint ? 'mushaf_i_text.json' : 'mushaf_u_text.json';
+    // The prints: their text's tokens, on the print's own pages and lines.
     final layFile = switch (s) {
       'indopak' => 'mushaf_i_layout.json',
       kOldMadani => 'mushaf_o_layout.json',
       kNewMadaniPrint => 'mushaf_n_layout.json',
+      kIndoPakPrint => 'mushaf_p_layout.json',
       _ => 'mushaf_u_layout.json',
     };
     final txtRaw = await rootBundle.loadString('assets/quran/$txtFile');
@@ -670,10 +690,16 @@ abstract final class MushafGeometry {
   /// (A print's isn't a line's: it gives the box the print's shape, its
   /// block's width ÷ height × 27 em, 15 lines at [pitch].)
   static const refEm = {
-    'uthmani': 17.3,
+    // DigitalKhatt New Madina in the New Madani's own layout
+    // (tool/mushaf_atlas/from_dk_atlas.py): lines narrowed to the print's
+    // measure.
+    'uthmani': 15.6,
     'indopak': 17.1,
     kOldMadani: 16.875,
     kNewMadaniPrint: 16.595,
+    // Its text block (13 lines) and its whole page are near enough the same
+    // shape (.697, .700): one box for both.
+    kIndoPakPrint: 18.81,
   };
 
   /// The opening pages' own measure (em across a line of the page: the

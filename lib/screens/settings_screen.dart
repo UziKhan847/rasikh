@@ -6,17 +6,17 @@ import 'package:flutter/material.dart';
 import '../core/fluency/fluency_store.dart' show FluencyScope;
 import '../core/l10n.dart';
 import '../core/marks/marks_store.dart';
-import '../core/sync/sync_engine.dart';
 import '../core/reader_size.dart';
 import '../core/reminder.dart';
 import '../core/responsive.dart';
 import '../core/settings.dart';
+import '../core/follow/follow_session.dart' show kFollowSupported;
+import 'follow/follow_ui.dart' show setVoiceSearch;
 import '../core/theme.dart';
 import '../ui/app_icons.dart';
 import '../ui/kit.dart';
 import 'about_screen.dart';
 import 'downloads_screen.dart';
-import 'marks/sync_section.dart';
 import '../core/mushaf_edition.dart' show mushafEditionName;
 import '../data/mushaf.dart' show isOriginalScript;
 import '../ui/adaptive_sheet.dart';
@@ -24,7 +24,7 @@ import 'mushaf/edition_picker.dart';
 import 'mushaf/mushaf_style_screen.dart';
 import 'mushaf_screen.dart' show mushafPaperName;
 import 'onboarding_screen.dart';
-import 'profiles_sheet.dart';
+import 'account_menu.dart';
 import '../core/profiles.dart';
 import '../ui/overlay_screen.dart';
 
@@ -309,7 +309,7 @@ class _Profiles extends StatelessWidget {
   @override
   Widget build(BuildContext context) => ProfileScope.maybeOf(context) == null
       ? const SizedBox.shrink()
-      : _Section(context.l10n.prfTitle, [const ProfilesRow()]);
+      : _Section(context.l10n.acTitle, [const AccountRow()]);
 }
 
 // ───────────────────────────────────────────────────────── reading
@@ -398,6 +398,15 @@ class _Reading extends StatelessWidget {
                   ),
                 ),
               ),
+            ),
+          ),
+          QRow(
+            key: const ValueKey('book-opens-at-its-page'),
+            title: context.l10n.bookOwnPage,
+            subtitle: context.l10n.bookOwnPageSub,
+            control: QSwitch(
+              value: s.bookOpensAtItsPage,
+              onChanged: (v) => s.update(() => s.bookOpensAtItsPage = v),
             ),
           ),
           QRow(
@@ -621,6 +630,16 @@ class _Recitation extends StatelessWidget {
               onChanged: (v) => s.update(() => s.followAlong = v),
             ),
           ),
+          if (kFollowSupported)
+            QRow(
+              key: const ValueKey('voice-search'),
+              title: context.l10n.voiceSearch,
+              subtitle: context.l10n.voiceSearchSub,
+              control: QSwitch(
+                value: s.voiceSearch,
+                onChanged: (v) => setVoiceSearch(context, v),
+              ),
+            ),
           QRow(
             title: context.l10n.audioPlayer,
             control: QSegmented<String>(
@@ -854,21 +873,6 @@ class _Data extends StatelessWidget {
           ],
         ),
       ),
-      if (MarksScope.maybeOf(context) != null) ...[
-        const SizedBox(height: 10),
-        QGroup(
-          children: [
-            if (SyncScope.maybeOf(context) != null)
-              QRow(
-                title: context.l10n.mkAccountSync,
-                subtitle: SyncScope.maybeOf(context)!.account?.username,
-                leading: Icon(AppIcons.cloud, color: p.ink3),
-                chevron: true,
-                onTap: () => showOverlayScreen(context, const AccountScreen()),
-              ),
-          ],
-        ),
-      ],
     ]);
   }
 }

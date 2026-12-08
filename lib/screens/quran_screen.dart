@@ -48,7 +48,7 @@ import 'marks/review_setup_sheet.dart' show ReviewView;
 import 'mushaf/hifz_layout.dart';
 import 'mushaf/memorize_cards_screen.dart';
 import 'mushaf/tool_circles.dart';
-import 'profiles_sheet.dart';
+import 'account_menu.dart';
 import 'mushaf/mushaf_index_sheet.dart';
 import 'mushaf_screen.dart';
 import 'reader/ayah_text.dart';
@@ -58,6 +58,7 @@ import '../core/fluency/fluency_store.dart';
 import '../core/fluency/words.dart';
 import '../ui/fluency_style.dart';
 import 'marks/word_sheet.dart';
+import '../core/voice_search.dart';
 
 
 /// 📗 Qur'an Reader — whole Qur'an, both scripts, word-by-word with adjustable
@@ -173,6 +174,11 @@ class _SurahReaderScreenState extends State<SurahReaderScreen>
   final Map<int, ValueNotifier<int>> _textTicks = {};
   ValueNotifier<int> _textTickFor(int ayahIdx) =>
       _textTicks.putIfAbsent(ayahIdx, () => ValueNotifier<int>(0));
+
+  /// The āyah whose card runs past the bottom of the screen, its play
+  /// buttons out of sight (-1: none): they're held at the screen's foot
+  /// until its own come into view.
+  final _stickyAyah = ValueNotifier<int>(-1);
 
   /// Each āyah's word spans, kept while their look is the same (its
   /// [AyahText.textKey]): a word tick doesn't build them again.
@@ -523,21 +529,31 @@ class _SurahReaderScreenState extends State<SurahReaderScreen>
         return;
       }
       // The anchor isn't laid out under the new extents — hop toward it,
-      // using the nearest built āyah as a compass, then look again.
+      // using the nearest built āyah as a compass (and the built ones'
+      // height as the step's measure: far off, a long way at once), then
+      // look again.
       ScrollableState? sc;
       int? near;
+      var built = 0;
+      var height = 0.0;
       for (final e in _ayahKeys.entries) {
         final c = e.value.currentContext;
         if (c == null) continue;
         sc ??= Scrollable.maybeOf(c);
+        if (c.findRenderObject() case final RenderBox b when b.hasSize) {
+          built++;
+          height += b.size.height;
+        }
         if (near == null || (e.key - anchor).abs() < (near - anchor).abs()) {
           near = e.key;
         }
       }
       final pos = sc?.position;
       if (pos == null || near == null || near == anchor) return;
+      final view = pos.viewportDimension;
+      final guess = built == 0 ? view * 2 : (anchor - near).abs() * height / built;
       final dir = anchor > near ? 1 : -1;
-      pos.jumpTo((pos.pixels + dir * pos.viewportDimension * 2)
+      pos.jumpTo((pos.pixels + dir * math.max(guess, view * .25))
           .clamp(0.0, pos.maxScrollExtent));
       _anchorScroll(anchor, tries + 1);
     });
@@ -573,10 +589,18 @@ class _SurahReaderScreenState extends State<SurahReaderScreen>
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    VoiceSearch.instance.addHost(_voiceSearch, SettingsScope.of(context));
+  }
+
+  @override
   void dispose() {
+    VoiceSearch.instance.removeHost(_voiceSearch);
     _marksStore?.removeListener(_onMarksChanged);
     _fluencyStore?.removeListener(_onFluencyChanged);
     _wordTick.dispose();
+    _stickyAyah.dispose();
     for (final t in _textTicks.values) {
       t.dispose();
     }
@@ -986,19 +1010,26 @@ class _SurahReaderScreenState extends State<SurahReaderScreen>
   /// a pick opens the reader there, in this one's place.
   Future<void> _openIndex() async {
     final script = SettingsScope.of(context).mushafScript;
-    await MushafRepo.ensure(script);
-    final metas = await QuranRepo.meta();
-    final here = await MushafRepo.pageForSurah(script, widget.meta.n);
-    if (!mounted) return;
+    _indexOpen = true;
     (int, int)? to;
-    await showMushafIndex(
-      context,
-      script: script,
-      fromLeft: _dockLeftOn,
-      currentPage: here,
-      onPage: (pg) => to = MushafRepo.firstVerseOfPage(script, pg),
-      onStart: (t) => to = MushafRepo.surahAyahOf(MushafRepo.tokenAt(script, t).$1),
-    );
+    List<SurahMeta> metas;
+    try {
+      await MushafRepo.ensure(script);
+      metas = await QuranRepo.meta();
+      final here = await MushafRepo.pageForSurah(script, widget.meta.n);
+      if (!mounted) return;
+      await showMushafIndex(
+        context,
+        script: script,
+        fromLeft: _dockLeftOn,
+        currentPage: here,
+        onPage: (pg) => to = MushafRepo.firstVerseOfPage(script, pg),
+        onStart: (t) => to = MushafRepo.surahAyahOf(MushafRepo.tokenAt(script, t).$1),
+        voiceQuery: VoiceSearch.instance.query,
+      );
+    } finally {
+      _indexOpen = false;
+    }
     final (su, ay) = to ?? (0, 0);
     if (su == 0 || !mounted) return;
     if (widget.link case final link?) return link.toVerses(su, ay);
@@ -1007,6 +1038,17 @@ class _SurahReaderScreenState extends State<SurahReaderScreen>
       builder: (_) => SurahReaderScreen(meta: metas[su - 1], startAyah: ay),
     );
     nav.canPop() ? nav.pushReplacement(route) : nav.push(route);
+  }
+
+  bool _indexOpen = false;
+
+  /// «ابحث» said: the search, unless something's over the verses (the
+  /// search already open takes the words).
+  bool _voiceSearch() {
+    if (_indexOpen) return true;
+    if (!mounted || !(ModalRoute.of(context)?.isCurrent ?? true)) return false;
+    _openIndex();
+    return true;
   }
 
   void _toggleTajwid() {
@@ -1291,8 +1333,12 @@ class _SurahReaderScreenState extends State<SurahReaderScreen>
             _denseSwitch(context),
             gap,
           ],
+          _goToButton(context),
+          gap,
         ] else ...[
           _indexButton(context),
+          gap,
+          _goToButton(context),
           gap,
         ],
         if (desktop) ...[
@@ -1382,7 +1428,7 @@ class _SurahReaderScreenState extends State<SurahReaderScreen>
       key: const ValueKey('profile-chip'),
       icon: AppIcons.person,
       tooltip: context.l10n.prfSwitch,
-      onTap: (anchor) => showProfileMenu(context, anchor),
+      onTap: (anchor) => showAccountMenu(context, anchor, marking: _marking),
       track: p.track,
       onTrack: p.acc.withValues(alpha: .3),
       ink: p.ink2,
@@ -1753,15 +1799,15 @@ class _SurahReaderScreenState extends State<SurahReaderScreen>
         DockItem(
           inMenu: true,
           icon: AppIcons.person,
-          tooltip: l.prfTitle,
-          onTap: fold((_) => showProfilesSheet(context)),
+          tooltip: l.acTitle,
+          onTap: fold((_) => showAccountScreen(context)),
         ),
       DockItem(
         inMenu: true,
         icon: AppIcons.settings,
         tooltip: l.settings,
         onTap: fold((_) => openSection(context, AppSection.settings, fromLeft: _dockLeftOn)),
-        onOptions: fold((_) => showProfilesSheet(context)),
+        onOptions: fold((_) => showAccountScreen(context)),
       ),
     ];
   }
@@ -1926,13 +1972,21 @@ class _SurahReaderScreenState extends State<SurahReaderScreen>
     final floating = s.playerDock == 'floating';
     final flow = s.readerLayout == 'mushaf';
     final n = words!.length;
-    return NotificationListener<ScrollEndNotification>(
+    // (Cards only: a flowing āyah's marker is its button.)
+    if (!flow) WidgetsBinding.instance.addPostFrameCallback((_) => _findSticky());
+    final list = NotificationListener<ScrollEndNotification>(
       onNotification: (_) {
-        final top = _topVisibleAyah();
-        if (top >= 0) {
-          ProgressScope.read(context).setLastRead(widget.meta.n, top + 1);
-          if (playingAyah < 0) _cursor = top;
-        }
+        // Looked at once it's laid out where it ended (a jump says it's
+        // ended before then).
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          final top = _topVisibleAyah();
+          if (top >= 0) {
+            ProgressScope.read(context).setLastRead(widget.meta.n, top + 1);
+            if (playingAyah < 0) _cursor = top;
+          }
+        });
+        WidgetsBinding.instance.ensureVisualUpdate();
         return false;
       },
       child: ListView.builder(
@@ -1978,7 +2032,141 @@ class _SurahReaderScreenState extends State<SurahReaderScreen>
         },
       ),
     );
+    if (flow) return list;
+    return Stack(children: [
+      NotificationListener<ScrollNotification>(
+        onNotification: (_) {
+          // Once laid out: a scroll can say so mid-layout.
+          if (!_stickyPending) {
+            _stickyPending = true;
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              _stickyPending = false;
+              _findSticky();
+            });
+            WidgetsBinding.instance.ensureVisualUpdate();
+          }
+          return false;
+        },
+        child: list,
+      ),
+      // A long āyah's buttons, held at the foot of the screen while its
+      // card runs past it.
+      Positioned(
+        left: 16,
+        right: 16,
+        bottom: 10,
+        child: ValueListenableBuilder<int>(
+          valueListenable: _stickyAyah,
+          builder: (context, a, _) => a < 0 || a >= n || _marksTool
+              ? const SizedBox.shrink()
+              : Center(
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(maxWidth: maxW - 32),
+                    child: ListenableBuilder(
+                      listenable: _tickFor(a),
+                      builder: (context, _) => _stickyBar(context, a),
+                    ),
+                  ),
+                ),
+        ),
+      ),
+    ]);
   }
+
+  bool _stickyPending = false;
+
+  /// Finds the card cut by the screen's foot with its buttons below it
+  /// ([_stickyAyah]).
+  void _findSticky() {
+    if (!mounted) return;
+    var found = -1;
+    for (final e in _ayahKeys.entries) {
+      final ctx = e.value.currentContext;
+      final box = ctx?.findRenderObject();
+      if (ctx == null || box is! RenderBox || !box.attached) continue;
+      final sc = Scrollable.maybeOf(ctx);
+      final view = sc?.context.findRenderObject();
+      if (sc == null || view is! RenderBox) continue;
+      final top = box.localToGlobal(Offset.zero, ancestor: view).dy;
+      final bottom = top + box.size.height;
+      final h = view.size.height;
+      // Well into the screen, its button row (the card's last 56 px) not.
+      if (top < h - 120 && bottom - 56 > h) {
+        found = e.key;
+        break;
+      }
+    }
+    if (_stickyAyah.value != found) _stickyAyah.value = found;
+  }
+
+  /// [i]'s buttons, held at the screen's foot: which āyah, word by word,
+  /// recite.
+  Widget _stickyBar(BuildContext context, int i) {
+    final p = pal(context);
+    final isActive = playingAyah == i;
+    return Material(
+      key: const ValueKey('reader-sticky'),
+      color: p.card,
+      elevation: 3,
+      shadowColor: const Color(0x3314201C),
+      shape: StadiumBorder(side: BorderSide(color: isActive ? p.acc : p.line2)),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          Text('${widget.meta.n}:${i + 1}',
+              style: uiStyle(context, size: 12.5, weight: FontWeight.w700, color: p.ink3)),
+          const SizedBox(width: 10),
+          _MiniPill(
+            icon: isActive && !recitingAyah ? AppIcons.pause : AppIcons.wordByWord,
+            label: context.l10n.wordsPill,
+            compact: true,
+            active: isActive && !recitingAyah,
+            onTap: () => _playAyahWbw(i),
+          ),
+          const SizedBox(width: 6),
+          _MiniPill(
+            key: const ValueKey('reader-sticky-recite'),
+            icon: isActive && recitingAyah ? AppIcons.pause : AppIcons.recite,
+            label: context.l10n.recite,
+            active: isActive && recitingAyah,
+            onTap: () => _playRecitation(i),
+          ),
+        ]),
+      ),
+    );
+  }
+
+  /// Go to an āyah: its number in this sūrah, or "sūrah:āyah" for another.
+  Future<void> _goToAyah() async {
+    final m = widget.meta;
+    final metas = await QuranRepo.meta();
+    if (!mounted) return;
+    final to = await showDialog<(int, int)>(
+      context: context,
+      builder: (d) => _GoToAyahDialog(surah: m, metas: metas),
+    );
+    if (to == null || !mounted) return;
+    final (su, ay) = to;
+    if (su == m.n) {
+      _cursor = ay - 1;
+      ProgressScope.read(context).setLastRead(su, ay);
+      _anchorScroll(ay - 1);
+      return;
+    }
+    if (widget.link case final link?) return link.toVerses(su, ay);
+    final nav = Navigator.of(context);
+    final route = MaterialPageRoute<void>(
+      builder: (_) => SurahReaderScreen(meta: metas[su - 1], startAyah: ay),
+    );
+    nav.canPop() ? nav.pushReplacement(route) : nav.push(route);
+  }
+
+  Widget _goToButton(BuildContext context, {double size = 40}) => QIconButton(
+      key: const ValueKey('goto-ayah'),
+      size: size,
+      icon: AppIcons.nextVerse,
+      tooltip: context.l10n.goToAyah,
+      onTap: _goToAyah);
 
   // ── āyah card (cards and word grid) ──
 
@@ -2567,7 +2755,8 @@ class _MiniPill extends StatelessWidget {
   /// Icon only (the label becomes the tooltip) — for narrow cards.
   final bool compact;
   const _MiniPill(
-      {required this.icon,
+      {super.key,
+      required this.icon,
       required this.label,
       required this.active,
       required this.onTap,
@@ -3600,4 +3789,65 @@ class _SpinnerLaterState extends State<_SpinnerLater> {
   Widget build(BuildContext context) => _show
       ? Center(child: CircularProgressIndicator(color: widget.color))
       : const SizedBox.expand();
+}
+
+/// The āyah to go to: its number in [surah], or "sūrah:āyah" (Arabic
+/// digits too). Pops (sūrah, āyah), or nothing.
+class _GoToAyahDialog extends StatefulWidget {
+  final SurahMeta surah;
+  final List<SurahMeta> metas;
+  const _GoToAyahDialog({required this.surah, required this.metas});
+
+  @override
+  State<_GoToAyahDialog> createState() => _GoToAyahDialogState();
+}
+
+class _GoToAyahDialogState extends State<_GoToAyahDialog> {
+  final _ctl = TextEditingController();
+  String? _error;
+
+  @override
+  void dispose() {
+    _ctl.dispose();
+    super.dispose();
+  }
+
+  void _go() {
+    final metas = widget.metas;
+    final t = _ctl.text.trim().replaceAllMapped(RegExp('[٠-٩]'), (x) => '${x[0]!.codeUnitAt(0) - 0x660}');
+    final parts = t.split(RegExp(r'\s*[:.,/ ]\s*')).where((e) => e.isNotEmpty).toList();
+    final nums = [for (final x in parts) int.tryParse(x)];
+    final (su, ay) = switch (nums) {
+      [final a?] => (widget.surah.n, a),
+      [final s?, final a?] => (s, a),
+      _ => (0, 0),
+    };
+    if (su < 1 || su > metas.length || ay < 1 || ay > metas[su - 1].ayahs) {
+      setState(() => _error = context.l10n.goToAyahBad);
+      return;
+    }
+    Navigator.pop(context, (su, ay));
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+        title: Text(context.l10n.goToAyah),
+        content: TextField(
+          key: const ValueKey('goto-ayah-field'),
+          controller: _ctl,
+          autofocus: true,
+          keyboardType: TextInputType.datetime,
+          textInputAction: TextInputAction.go,
+          decoration: InputDecoration(
+            hintText: context.l10n.goToAyahHint(widget.surah.ayahs),
+            errorText: _error,
+          ),
+          onSubmitted: (_) => _go(),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context), child: Text(context.l10n.cancel)),
+          FilledButton(
+              key: const ValueKey('goto-ayah-go'), onPressed: _go, child: Text(context.l10n.goToAyahGo)),
+        ],
+      );
 }

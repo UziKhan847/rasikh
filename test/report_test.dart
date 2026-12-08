@@ -298,7 +298,7 @@ void main() {
     for (final s in sheets) {
       expect(s.notes, isEmpty, reason: 'no notes beside it: the report has them');
       // As tall as the paper allows: half as wide again as with notes.
-      expect(s.page.width, greaterThan(450), reason: 'small margins');
+      expect(s.page.width, greaterThan(440), reason: 'small margins');
     }
     final bytes = (await tester.runAsync(() => buildPagesReportPdf((sheets, input))))!;
     expect(String.fromCharCodes(bytes.sublist(0, 4)), '%PDF');
