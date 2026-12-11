@@ -42,16 +42,32 @@ class BooksScreen extends StatefulWidget {
 class _BooksScreenState extends State<BooksScreen> {
   // Whose each shared book is, once asked.
   final _owners = <String, String>{};
+  // How many one's own synced books are shared with; when a book shared
+  // with one stops being (null: no end).
+  final _sharedWith = <String, int>{};
+  final _until = <String, DateTime?>{};
   final _asked = <String>{};
 
   void _askOwners(MarksStore store, SyncEngine? sync) {
-    if (sync?.account == null) return;
+    final me = sync?.account?.id;
+    if (me == null) return;
     for (final b in store.books) {
-      if (b.myRole == BookRole.owner || !_asked.add(b.id)) continue;
+      final mine = b.myRole == BookRole.owner;
+      // (One's own: only once it's on the server, where it can be shared.)
+      if ((mine && !b.synced) || !_asked.add(b.id)) continue;
       sync!.members(b.id).then((list) {
+        if (!mounted) return;
+        if (mine) {
+          final n = list.where((m) => m.role != BookRole.owner).length;
+          setState(() => _sharedWith[b.id] = n);
+          return;
+        }
         final o = list.where((m) => m.role == BookRole.owner).firstOrNull;
-        if (o == null || !mounted) return;
-        setState(() => _owners[b.id] = o.displayName.isEmpty ? o.username : o.displayName);
+        final self = list.where((m) => m.id == me).firstOrNull;
+        setState(() {
+          if (o != null) _owners[b.id] = o.displayName.isEmpty ? o.username : o.displayName;
+          _until[b.id] = self?.until;
+        });
       }).catchError((_) {});
     }
   }
@@ -79,11 +95,18 @@ class _BooksScreenState extends State<BooksScreen> {
       final on = b.id == store.activeBookId;
       final archived = store.isArchived(b.id);
       final owner = _owners[b.id];
+      final n = _sharedWith[b.id] ?? 0;
+      final until = _until[b.id];
       return QRow(
         key: ValueKey('book-${b.id}'),
         leading: BookCover(book: b, name: b.name.isEmpty ? l.mkMe : b.name, height: 36, on: on),
         title: b.name.isEmpty ? l.mkMe : b.name,
-        subtitle: [?owner, bookSub(context, store, sync, b)].join(' · '),
+        subtitle: [
+          ?owner,
+          bookSub(context, store, sync, b),
+          if (n > 0) l.shSharedWith(n),
+          if (until != null) l.shSharedUntil(shareDate(context, until)),
+        ].join(' · '),
         control: Row(mainAxisSize: MainAxisSize.min, children: [
           if (on) Icon(AppIcons.check, color: p.acc, size: 20),
           IconButton(

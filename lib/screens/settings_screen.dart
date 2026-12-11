@@ -1,16 +1,23 @@
-import 'package:flutter/foundation.dart' show ValueListenable;
+import 'dart:io';
+
+import 'package:file_selector/file_selector.dart';
+import 'package:flutter/foundation.dart' show ValueListenable, kIsWeb;
+import 'package:path_provider/path_provider.dart';
+import 'package:share_plus/share_plus.dart';
 import 'button_guide.dart';
 import 'keyboard_sheet.dart';
 import 'package:flutter/material.dart';
 
 import '../core/fluency/fluency_store.dart' show FluencyScope;
+import '../core/edition_theme.dart';
 import '../core/l10n.dart';
 import '../core/marks/marks_store.dart';
 import '../core/reader_size.dart';
 import '../core/reminder.dart';
 import '../core/responsive.dart';
 import '../core/settings.dart';
-import '../core/follow/follow_session.dart' show kFollowSupported;
+import '../core/audio.dart' show AyahAudio, WbwAudio;
+import '../core/follow/follow_session.dart' show kFollowSupported, FollowSession;
 import 'follow/follow_ui.dart' show setVoiceSearch;
 import '../core/theme.dart';
 import '../ui/app_icons.dart';
@@ -18,7 +25,8 @@ import '../ui/kit.dart';
 import 'about_screen.dart';
 import 'downloads_screen.dart';
 import '../core/mushaf_edition.dart' show mushafEditionName;
-import '../data/mushaf.dart' show isOriginalScript;
+import '../data/mushaf.dart'
+    show isOriginalScript, canShowTajwid, hasPrintMargins;
 import '../ui/adaptive_sheet.dart';
 import 'mushaf/edition_picker.dart';
 import 'mushaf/mushaf_style_screen.dart';
@@ -28,8 +36,9 @@ import 'account_menu.dart';
 import '../core/profiles.dart';
 import '../ui/overlay_screen.dart';
 
-/// Settings: theme and style, reading, recitation, learning, the app itself,
-/// your data, and About. Two columns on a wide window.
+/// Settings: books, appearance, the muṣḥaf, the Reader, recitation and
+/// listening, downloads and storage, reminders, the app itself, your data,
+/// and About. Two columns on a wide window.
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({super.key});
 
@@ -68,8 +77,15 @@ class SettingsBody extends StatelessWidget {
     return LayoutBuilder(
       builder: (context, c) {
         final wide = c.maxWidth >= 1080;
-        final left = [_Theme(), _Style(), _App(), _Data()];
-        final right = [_Reading(), _Recitation(), _Learning(), _About()];
+        final left = [_Books(), _Theme(), _Mushaf(), _Reading()];
+        final right = [
+          _Recitation(),
+          if (!kIsWeb) _Storage(),
+          if (DailyReminder.supported) _Learning(),
+          _App(),
+          _Data(),
+          _About(),
+        ];
         return ListView(
           padding: EdgeInsets.fromLTRB(20, inSheet ? 0 : 16, 20, 40),
           children: [
@@ -80,7 +96,16 @@ class SettingsBody extends StatelessWidget {
                 children: [
                   QPageHeader(
                     title: context.l10n.settings,
-                    leading: !inSheet && canGoBack(context)
+                    leading: inSheet
+                        ? QIconButton(
+                            key: const ValueKey('settings-close'),
+                            icon: AppIcons.close,
+                            tooltip: MaterialLocalizations.of(
+                              context,
+                            ).closeButtonTooltip,
+                            onTap: () => Navigator.of(context).maybePop(),
+                          )
+                        : canGoBack(context)
                         ? QIconButton(
                             icon: AppIcons.back,
                             tooltip: MaterialLocalizations.of(
@@ -101,16 +126,7 @@ class SettingsBody extends StatelessWidget {
                         Expanded(child: Column(children: right)),
                       ],
                     )
-                  else ...[
-                    left[0],
-                    right[0],
-                    right[1],
-                    left[1],
-                    right[2],
-                    left[2],
-                    left[3],
-                    right[3],
-                  ],
+                  else ...[...left, ...right],
                   const SizedBox(height: 20),
                   Center(
                     child: TextButton(
@@ -158,7 +174,7 @@ class _Theme extends StatelessWidget {
       ('night', context.l10n.themeNight, context.l10n.themeNightSub),
       ('oled', context.l10n.themeOled, context.l10n.themeOledSub),
     ];
-    return _Section(context.l10n.theme, [
+    return _Section(context.l10n.obLookTitle, [
       LayoutBuilder(builder: (context, c) {
         final cols = (c.maxWidth / 150).floor().clamp(2, 4);
         const gap = 10.0;
@@ -168,7 +184,9 @@ class _Theme extends StatelessWidget {
             SizedBox(
               width: w,
               child: _ThemeTile(
-                palette: paletteOf(appThemeFrom(id)),
+                // (In the muṣḥaf's colours, as it would be.)
+                palette: editionPalette(appThemeFrom(id),
+                    editionLookOf(s, lookScript(s), theme: appThemeFrom(id))),
                 label: label,
                 sub: sub,
                 selected: s.appTheme == id,
@@ -177,6 +195,17 @@ class _Theme extends StatelessWidget {
             ),
         ]);
       }),
+      const SizedBox(height: 10),
+      QRow(
+        key: const ValueKey('settings-match-mushaf'),
+        title: context.l10n.setMatchMushaf,
+        subtitle: context.l10n.setMatchMushafSub,
+        control: QSwitch(
+          value: s.matchMushaf,
+          onChanged: (v) => s.update(() => s.matchMushaf = v),
+        ),
+      ),
+      const _Style(),
     ]);
   }
 }
@@ -263,14 +292,16 @@ class _ThemeTile extends StatelessWidget {
   }
 }
 
+/// Appearance's rows under the themes.
 class _Style extends StatelessWidget {
+  const _Style();
+
   @override
   Widget build(BuildContext context) {
     final s = SettingsScope.of(context);
     // Lite mode overrides the two below: they show off, and can't be
     // changed, while it's on (their own values come back after).
-    return _Section(context.l10n.style, [
-      QGroup(children: [
+    return QGroup(children: [
         QRow(
           title: context.l10n.liteMode,
           subtitle: context.l10n.liteModeSub,
@@ -296,7 +327,159 @@ class _Style extends StatelessWidget {
               onChanged:
                   s.lite ? null : (v) => s.update(() => s.gradients = v)),
         ),
-      ]),
+        if (!isDesktopPlatform())
+          QRow(
+            title: context.l10n.immersiveHideSystemBars,
+            control: QSwitch(
+              value: s.immersive,
+              onChanged: (v) => s.update(() => s.immersive = v),
+            ),
+          ),
+      ]);
+  }
+}
+
+// ───────────────────────────────────────────────────────── books
+
+/// How books open: at their page, in their muṣḥaf (one's own, and shared).
+class _Books extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) {
+    final s = SettingsScope.of(context);
+    return _Section(context.l10n.setBooks, [
+      QGroup(
+        children: [
+          QRow(
+            key: const ValueKey('book-opens-at-its-page'),
+            title: context.l10n.bookOwnPage,
+            subtitle: context.l10n.bookOwnPageSub,
+            control: QSwitch(
+              value: s.bookOpensAtItsPage,
+              onChanged: (v) => s.update(() => s.bookOpensAtItsPage = v),
+            ),
+          ),
+          QRow(
+            key: const ValueKey('book-own-mushaf'),
+            title: context.l10n.bookOwnMushaf,
+            subtitle: context.l10n.bookOwnMushafSub,
+            control: QSwitch(
+              value: s.bookMushafOwn,
+              onChanged: (v) => s.update(() => s.bookMushafOwn = v),
+            ),
+          ),
+          QRow(
+            key: const ValueKey('book-shared-mushaf'),
+            title: context.l10n.bookSharedMushaf,
+            subtitle: context.l10n.bookSharedMushafSub,
+            control: QSwitch(
+              value: s.bookMushafShared,
+              onChanged: (v) => s.update(() => s.bookMushafShared = v),
+            ),
+          ),
+        ],
+      ),
+    ]);
+  }
+}
+
+// ───────────────────────────────────────────────────────── muṣḥaf
+
+/// The muṣḥaf: which, its paper, and what its pages show (the same as its
+/// own menu's).
+class _Mushaf extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) {
+    final s = SettingsScope.of(context);
+    final l = context.l10n;
+    final script = s.mushafScript;
+    return _Section(l.navMushaf, [
+      QGroup(
+        children: [
+          QRow(
+            key: const ValueKey('settings-edition'),
+            title: l.setEdition,
+            subtitle: mushafEditionName(l, script),
+            chevron: true,
+            onTap: () => showAdaptiveSheet<void>(
+              context,
+              builder: (sheet) => SafeArea(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
+                  child: MushafEditionPicker(
+                    value: script,
+                    onChanged: (v) {
+                      Navigator.pop(sheet);
+                      s.update(() => s.mushafScript = v);
+                    },
+                  ),
+                ),
+              ),
+            ),
+          ),
+          // The light theme's papers (seven, with the tiled frames' colours)
+          // are chosen on the style screen, beside a live page.
+          if (kMushafCustomization && s.theme == AppTheme.light)
+            QRow(
+              title: l.mushafPaper,
+              subtitle: mushafPaperName(context, mushafPaperOf(s).id),
+              chevron: true,
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => const MushafStyleScreen(),
+                ),
+              ),
+            ),
+          if (s.theme == AppTheme.night || s.theme == AppTheme.oled)
+            QRow(
+              title: l.mushafPaper,
+              subtitle: l.paperDarkSub,
+              control: QSegmented<String>(
+                expand: false,
+                options: [
+                  ('default', l.paperDefault, null),
+                  ('mono', l.paperMono, null),
+                ],
+                value: s.mushafPaperDark,
+                onChanged: (v) => s.update(() => s.mushafPaperDark = v),
+              ),
+            ),
+          // (A printed word is one image: only Madani 1405's print has its
+          // colours apart.)
+          QRow(
+            key: const ValueKey('settings-page-tajwid'),
+            title: l.setTajwidPage,
+            subtitle: canShowTajwid(script) ? null : l.edNoColouring,
+            control: QSwitch(
+              value: canShowTajwid(script) && s.mushafTajwid,
+              onChanged: canShowTajwid(script)
+                  ? (v) => s.update(() => s.mushafTajwid = v)
+                  : null,
+            ),
+          ),
+          if (hasPrintMargins(script))
+            QRow(
+              title: l.printMargins,
+              control: QSwitch(
+                value: s.mushafMargins,
+                onChanged: (v) => s.update(() => s.mushafMargins = v),
+              ),
+            ),
+          QRow(
+            title: l.mkShowMarks,
+            control: QSwitch(
+              value: s.showMarks,
+              onChanged: (v) => s.update(() => s.showMarks = v),
+            ),
+          ),
+          QRow(
+            title: l.mkShowBreath,
+            control: QSwitch(
+              value: s.showBreath,
+              onChanged: (v) => s.update(() => s.showBreath = v),
+            ),
+          ),
+        ],
+      ),
     ]);
   }
 }
@@ -326,44 +509,9 @@ class _Reading extends StatelessWidget {
         ? readerMaxDesktopFor(MediaQuery.sizeOf(context).width)
         : kReaderMaxMobile;
     final px = readerPx(s).clamp(kReaderMinPx, maxPx);
-    return _Section(context.l10n.reading, [
+    return _Section(context.l10n.navReader, [
       QGroup(
         children: [
-          if (!isDesktopPlatform())
-            QRow(
-              title: context.l10n.immersiveHideSystemBars,
-              control: QSwitch(
-                value: s.immersive,
-                onChanged: (v) => s.update(() => s.immersive = v),
-              ),
-            ),
-          // The light theme's papers (seven, with the tiled frames' colours)
-          // are chosen on the style screen, beside a live page.
-          if (kMushafCustomization && s.theme == AppTheme.light)
-            QRow(
-              title: context.l10n.mushafPaper,
-              subtitle: mushafPaperName(context, mushafPaperOf(s).id),
-              chevron: true,
-              onTap: () => Navigator.of(context).push(
-                MaterialPageRoute<void>(
-                  builder: (_) => const MushafStyleScreen(),
-                ),
-              ),
-            ),
-          if (s.theme == AppTheme.night || s.theme == AppTheme.oled)
-            QRow(
-              title: context.l10n.mushafPaper,
-              subtitle: context.l10n.paperDarkSub,
-              control: QSegmented<String>(
-                expand: false,
-                options: [
-                  ('default', context.l10n.paperDefault, null),
-                  ('mono', context.l10n.paperMono, null),
-                ],
-                value: s.mushafPaperDark,
-                onChanged: (v) => s.update(() => s.mushafPaperDark = v),
-              ),
-            ),
           QRow(
             title: context.l10n.arabicScript,
             control: QSegmented<String>(
@@ -378,35 +526,6 @@ class _Reading extends StatelessWidget {
                 // The original print stays until it's changed below.
                 if (!isOriginalScript(s.mushafScript)) s.mushafScript = v;
               }),
-            ),
-          ),
-          QRow(
-            title: context.l10n.navMushaf,
-            subtitle: mushafEditionName(context.l10n, s.mushafScript),
-            chevron: true,
-            onTap: () => showAdaptiveSheet<void>(
-              context,
-              builder: (sheet) => SafeArea(
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
-                  child: MushafEditionPicker(
-                    value: s.mushafScript,
-                    onChanged: (v) {
-                      Navigator.pop(sheet);
-                      s.update(() => s.mushafScript = v);
-                    },
-                  ),
-                ),
-              ),
-            ),
-          ),
-          QRow(
-            key: const ValueKey('book-opens-at-its-page'),
-            title: context.l10n.bookOwnPage,
-            subtitle: context.l10n.bookOwnPageSub,
-            control: QSwitch(
-              value: s.bookOpensAtItsPage,
-              onChanged: (v) => s.update(() => s.bookOpensAtItsPage = v),
             ),
           ),
           QRow(
@@ -457,6 +576,8 @@ class _Reading extends StatelessWidget {
             QRow(
               title: context.l10n.gapBetweenCards,
               control: QStepper(
+                minusTooltip: context.l10n.gapSmaller,
+                plusTooltip: context.l10n.gapLarger,
                 label: '${s.wbwGap.round()}',
                 minusChild: Icon(AppIcons.gapDecrease, size: 18, color: p.ink),
                 plusChild: Icon(AppIcons.gapIncrease, size: 18, color: p.ink),
@@ -492,6 +613,8 @@ class _Reading extends StatelessWidget {
                     ),
                     QStepper(
                       label: '${px.round()}',
+                      minusTooltip: context.l10n.textSmaller,
+                      plusTooltip: context.l10n.textLarger,
                       minusChild: Text(
                         'A−',
                         style: uiStyle(
@@ -547,7 +670,7 @@ class _Reading extends StatelessWidget {
             ),
           ),
           QRow(
-            title: context.l10n.tajwidColors,
+            title: context.l10n.setTajwidReader,
             control: QSwitch(
               value: s.tajwidColors,
               onChanged: (v) => s.update(() => s.tajwidColors = v),
@@ -577,7 +700,8 @@ class _Recitation extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final s = SettingsScope.of(context);
-    return _Section(context.l10n.recitation, [
+    final l = context.l10n;
+    return _Section(l.setRecitation, [
       QGroup(
         children: [
           for (final (id, name) in [
@@ -619,7 +743,12 @@ class _Recitation extends StatelessWidget {
                 (1.25, '1.25×', null),
               ],
               value: s.playbackSpeed,
-              onChanged: (v) => s.update(() => s.playbackSpeed = v),
+              // At once, if something's playing.
+              onChanged: (v) {
+                s.update(() => s.playbackSpeed = v);
+                AyahAudio.instance.setRate(v);
+                WbwAudio.instance.setRate(v);
+              },
             ),
           ),
           QRow(
@@ -653,16 +782,68 @@ class _Recitation extends StatelessWidget {
               onChanged: (v) => s.update(() => s.playerDock = v),
             ),
           ),
-          QRow(
-            title: context.l10n.manageDownloads,
-            subtitle: context.l10n.downloadsIntro,
-            chevron: true,
-            onTap: () => showOverlayScreen(context, const DownloadsScreen()),
-          ),
         ],
       ),
+      // Following one's recitation: how it follows, and what it keeps.
+      if (kFollowSupported) ...[
+        const SizedBox(height: 10),
+        QGroup(
+          children: [
+            QRow(
+              key: const ValueKey('settings-follow-strict'),
+              title: l.followStrict,
+              subtitle: l.followStrictSub,
+              control: QSwitch(
+                value: s.followStrict,
+                onChanged: (v) {
+                  s.update(() => s.followStrict = v);
+                  final fs = FollowSession.instance;
+                  if (fs.active) fs.strict = fs.hiding && v;
+                },
+              ),
+            ),
+            QRow(
+              title: l.followShowHeard,
+              control: QSwitch(
+                value: s.followShowHeard,
+                onChanged: (v) => s.update(() => s.followShowHeard = v),
+              ),
+            ),
+            QRow(
+              title: l.followKeep,
+              subtitle: l.followKeepSub,
+              control: QSwitch(
+                value: s.followKeep,
+                onChanged: (v) {
+                  s.update(() => s.followKeep = v);
+                  FollowSession.instance.keepRecordings = v;
+                },
+              ),
+            ),
+          ],
+        ),
+      ],
     ]);
   }
+}
+
+// ───────────────────────────────────────────────────────── storage
+
+class _Storage extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) => _Section(context.l10n.setStorage, [
+    QGroup(
+      children: [
+        QRow(
+          key: const ValueKey('settings-storage'),
+          title: context.l10n.setStorage,
+          subtitle: context.l10n.setStorageSub,
+          chevron: true,
+          onTap: () => showOverlayScreen(context, const DownloadsScreen()),
+        ),
+      ],
+    ),
+  ]);
 }
 
 // ───────────────────────────────────────────────────────── learning
@@ -672,21 +853,9 @@ class _Learning extends StatelessWidget {
   Widget build(BuildContext context) {
     final s = SettingsScope.of(context);
     final t = TimeOfDay(hour: s.reminderMinutes ~/ 60, minute: s.reminderMinutes % 60);
-    return _Section(context.l10n.learning, [
+    return _Section(context.l10n.setReminders, [
       QGroup(children: [
-        QRow(
-          title: context.l10n.dailyGoal,
-          control: QSegmented<int>(
-            expand: false,
-            options: [
-              for (final m in const [5, 10, 15, 20])
-                (m, context.l10n.minutesShort(m), null)
-            ],
-            value: s.dailyGoalMinutes,
-            onChanged: (v) => s.update(() => s.dailyGoalMinutes = v),
-          ),
-        ),
-        if (DailyReminder.supported) ...[
+        ...[
           QRow(
             title: context.l10n.dailyReminder,
             subtitle: context.l10n.dailyReminderSub,
@@ -800,6 +969,7 @@ class _App extends StatelessWidget {
               chevron: true,
               onTap: () => showKeyboardSheet(context),
             ),
+          if (!isDesktopPlatform())
           QRow(
             title: context.l10n.hapticFeedback,
             control: QSwitch(
@@ -833,40 +1003,15 @@ class _Data extends StatelessWidget {
               children: [
                 QOutlineButton(
                   context.l10n.backUp,
+                  key: const ValueKey('backup'),
                   icon: AppIcons.upload,
-                  onTap: () async {
-                    final path = await BackupService.export(
-                      SettingsScope.of(context),
-                      marks: MarksScope.maybeOf(context),
-                      fluency: FluencyScope.read(context),
-                    );
-                    if (!context.mounted) return;
-                    showQToast(
-                      context,
-                      path == null
-                          ? context.l10n.backupFailed
-                          : context.l10n.backedUpTo(path),
-                    );
-                  },
+                  onTap: () => backUpToFile(context),
                 ),
                 QOutlineButton(
                   context.l10n.restore,
+                  key: const ValueKey('restore'),
                   icon: AppIcons.download,
-                  onTap: () async {
-                    final ok = await BackupService.restore(
-                      SettingsScope.of(context),
-                      ProgressScope.read(context),
-                      marks: MarksScope.maybeOf(context),
-                      fluency: FluencyScope.read(context),
-                    );
-                    if (!context.mounted) return;
-                    showQToast(
-                      context,
-                      ok
-                          ? context.l10n.backupRestored
-                          : context.l10n.noBackupFound,
-                    );
-                  },
+                  onTap: () => restoreFromFile(context),
                 ),
               ],
             ),
@@ -899,4 +1044,120 @@ class _About extends StatelessWidget {
       ],
     ),
   ]);
+}
+
+// ───────────────────────────────────────────────────────── backup
+
+/// The backup to a file: a place chosen on a computer, the share sheet on a
+/// phone (Drive, Files, email…).
+Future<void> backUpToFile(BuildContext context) async {
+  final l = context.l10n;
+  final text = await BackupService.build(
+    SettingsScope.of(context),
+    marks: MarksScope.maybeOf(context),
+    fluency: FluencyScope.read(context),
+  );
+  final name = BackupService.fileName(DateTime.now());
+  try {
+    if (isDesktopPlatform()) {
+      final at = await getSaveLocation(suggestedName: name, acceptedTypeGroups: const [
+        XTypeGroup(label: 'Rāsikh', extensions: ['json']),
+      ]);
+      if (at == null) return;
+      await File(at.path).writeAsString(text, flush: true);
+      if (context.mounted) showQToast(context, l.backedUpTo(at.path));
+      return;
+    }
+    final dir = await getTemporaryDirectory();
+    final f = File('${dir.path}${Platform.pathSeparator}$name');
+    await f.writeAsString(text, flush: true);
+    final r = await SharePlus.instance.share(
+        ShareParams(files: [XFile(f.path, mimeType: 'application/json')]));
+    if (r.status == ShareResultStatus.success && context.mounted) {
+      showQToast(context, l.backupSaved);
+    }
+  } catch (_) {
+    if (context.mounted) showQToast(context, l.backupFailed);
+  }
+}
+
+/// A backup back: from a file one picks (or the last one an earlier version
+/// kept on this device), shown and confirmed before anything is replaced.
+Future<void> restoreFromFile(BuildContext context) async {
+  final l = context.l10n;
+  String? text;
+  final legacy = await BackupService.legacyText();
+  if (!context.mounted) return;
+  if (legacy != null) {
+    final from = await showDialog<String>(
+      context: context,
+      builder: (d) => SimpleDialog(
+        title: Text(l.restore),
+        children: [
+          SimpleDialogOption(
+            key: const ValueKey('restore-file'),
+            onPressed: () => Navigator.pop(d, 'file'),
+            child: Text(l.restoreFromFile),
+          ),
+          SimpleDialogOption(
+            key: const ValueKey('restore-last-here'),
+            onPressed: () => Navigator.pop(d, 'here'),
+            child: Text(l.restoreLastHere),
+          ),
+        ],
+      ),
+    );
+    if (from == null || !context.mounted) return;
+    if (from == 'here') text = legacy;
+  }
+  if (text == null) {
+    // A phone's file picker doesn't know the ending: any file, checked below.
+    final file = await openFile(acceptedTypeGroups: [
+      if (isDesktopPlatform())
+        const XTypeGroup(label: 'Rāsikh', extensions: ['json']),
+    ]);
+    if (file == null) return;
+    try {
+      if (await file.length() > 256 * 1024 * 1024) throw const FormatException();
+      text = await file.readAsString();
+    } catch (_) {
+      text = '';
+    }
+  }
+  if (!context.mounted) return;
+  final info = BackupService.inspect(text);
+  if (info == null) {
+    showQToast(context, l.restoreNotBackup);
+    return;
+  }
+  final at = info.at;
+  final when = at == null
+      ? '—'
+      : MaterialLocalizations.of(context).formatMediumDate(at.toLocal());
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (d) => AlertDialog(
+      title: Text(l.restoreAsk),
+      content: Text(l.restoreAskBody(when, info.books, info.marks)),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(d, false), child: Text(l.cancel)),
+        FilledButton(
+          key: const ValueKey('restore-replace'),
+          onPressed: () => Navigator.pop(d, true),
+          child: Text(l.restoreReplace),
+        ),
+      ],
+    ),
+  );
+  if (ok != true || !context.mounted) return;
+  final done = await BackupService.restoreText(
+    text,
+    SettingsScope.of(context),
+    ProgressScope.read(context),
+    marks: MarksScope.maybeOf(context),
+    fluency: FluencyScope.read(context),
+  );
+  if (context.mounted) {
+    showQToast(context, done ? l.backupRestored : l.restoreNotBackup);
+  }
 }

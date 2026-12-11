@@ -24,6 +24,7 @@ class ChangeSet {
   final List<MarkFix> fixes;
   final List<MarkComment> comments;
   final List<MarkLink> links;
+  final List<MarkRep> reps;
   ChangeSet({
     this.books = const [],
     this.sessions = const [],
@@ -31,6 +32,7 @@ class ChangeSet {
     this.fixes = const [],
     this.comments = const [],
     this.links = const [],
+    this.reps = const [],
   });
   bool get isEmpty =>
       books.isEmpty &&
@@ -38,7 +40,8 @@ class ChangeSet {
       marks.isEmpty &&
       fixes.isEmpty &&
       comments.isEmpty &&
-      links.isEmpty;
+      links.isEmpty &&
+      reps.isEmpty;
 }
 
 class MergeResult {
@@ -53,7 +56,8 @@ abstract final class MarkKinds {
   static const fix = 'mark_fixes';
   static const comment = 'mark_comments';
   static const link = 'mark_links';
-  static const all = [session, mark, fix, comment, link];
+  static const rep = 'mark_reps';
+  static const all = [session, mark, fix, comment, link, rep];
 }
 
 class _BookData {
@@ -63,6 +67,7 @@ class _BookData {
   final fixes = <String, MarkFix>{};
   final comments = <String, MarkComment>{};
   final links = <String, MarkLink>{};
+  final reps = <String, MarkRep>{};
 
   /// Pull cursor per collection kind (opaque to the store).
   final cursors = <String, String>{};
@@ -73,12 +78,14 @@ class _BookData {
   Map<int, List<Mark>>? _byWord;
   Map<String, MarkFix>? _fixByMark;
   Map<String, List<MarkLink>>? _linksByMark;
+  Map<String, List<MarkRep>>? _repsByMark;
   final Map<(bool, bool, bool), Map<int, MarkVisual>> _visuals = {};
 
   void invalidate() {
     _byWord = null;
     _fixByMark = null;
     _linksByMark = null;
+    _repsByMark = null;
     _fluency = null;
     _visuals.clear();
   }
@@ -105,6 +112,17 @@ class _BookData {
     return _linksByMark = out;
   }
 
+  /// Each mark's live repetition rows.
+  Map<String, List<MarkRep>> get repsByMark {
+    final cached = _repsByMark;
+    if (cached != null) return cached;
+    final out = <String, List<MarkRep>>{};
+    for (final r in reps.values) {
+      if (!r.deleted) (out[r.markId] ??= []).add(r);
+    }
+    return _repsByMark = out;
+  }
+
   /// Each word's marks — a mark over several words under each of them.
   Map<int, List<Mark>> get byWord {
     final cached = _byWord;
@@ -113,7 +131,7 @@ class _BookData {
     var whole = true;
     for (final m in marks.values) {
       if (m.deleted || m.type.isFluency) continue;
-      if (!m.isSpan) {
+      if (!m.isMulti) {
         (out[m.ref.key] ??= []).add(m);
         continue;
       }
@@ -121,8 +139,9 @@ class _BookData {
       if (words == null) {
         // The text isn't loaded yet: its ends for now (see [respan]).
         whole = false;
-        (out[m.ref.key] ??= []).add(m);
-        (out[m.to!.key] ??= []).add(m);
+        for (final w in {m.ref.key, m.to!.key, for (final a in m.also) a.key}) {
+          (out[w] ??= []).add(m);
+        }
       } else {
         for (final w in words) {
           (out[w.key] ??= []).add(m);
@@ -158,6 +177,7 @@ class _BookData {
         MarkKinds.mark => {for (final e in marks.entries) e.key: e.value.toJson()},
         MarkKinds.fix => {for (final e in fixes.entries) e.key: e.value.toJson()},
         MarkKinds.link => {for (final e in links.entries) e.key: e.value.toJson()},
+        MarkKinds.rep => {for (final e in reps.entries) e.key: e.value.toJson()},
         _ => {for (final e in comments.entries) e.key: e.value.toJson()},
       };
 
@@ -166,6 +186,7 @@ class _BookData {
         MarkKinds.mark => marks[id],
         MarkKinds.fix => fixes[id],
         MarkKinds.link => links[id],
+        MarkKinds.rep => reps[id],
         _ => comments[id],
       };
 
@@ -183,6 +204,9 @@ class _BookData {
       case MarkKinds.link:
         final r = MarkLink.fromJson(j);
         links[r.id] = r;
+      case MarkKinds.rep:
+        final r = MarkRep.fromJson(j);
+        reps[r.id] = r;
       default:
         final r = MarkComment.fromJson(j);
         comments[r.id] = r;
@@ -199,6 +223,8 @@ class _BookData {
         fixes.remove(id);
       case MarkKinds.link:
         links.remove(id);
+      case MarkKinds.rep:
+        reps.remove(id);
       default:
         comments.remove(id);
     }
@@ -213,6 +239,8 @@ class _BookData {
         'comments': [for (final r in comments.values) r.toJson()],
         if (links.isNotEmpty)
           'links': [for (final r in links.values) r.toJson()],
+        if (reps.isNotEmpty)
+          'reps': [for (final r in reps.values) r.toJson()],
         if (cursors.isNotEmpty) 'cursors': cursors,
       };
 
@@ -231,6 +259,9 @@ class _BookData {
     }
     for (final r in (j['links'] as List? ?? const [])) {
       put(MarkKinds.link, (r as Map).cast<String, dynamic>());
+    }
+    for (final r in (j['reps'] as List? ?? const [])) {
+      put(MarkKinds.rep, (r as Map).cast<String, dynamic>());
     }
     final c = j['cursors'];
     if (c is Map) cursors.addAll(c.cast<String, String>());
@@ -476,6 +507,13 @@ class MarksStore extends ChangeNotifier {
             touched = true;
           }
         }
+        for (final r in d.reps.values.toList()) {
+          if (r.authorId == old) {
+            d.reps[r.id] = MarkRep.fromJson({...r.toJson(), 'author': neu})
+              ..dirty = true;
+            touched = true;
+          }
+        }
         for (final s in d.sessions.values.toList()) {
           if (s.createdBy == old) {
             d.sessions[s.id] =
@@ -537,6 +575,16 @@ class MarksStore extends ChangeNotifier {
     if (b == null) return;
     b.name = name.trim();
     b.auto = false;
+    b.touch(now());
+    _changed(id, index: true);
+  }
+
+  /// [script] as the muṣḥaf book [id] is read in (its owner's: a shared
+  /// book's is theirs to set).
+  void setBookMushaf(String id, String script) {
+    final b = book(id);
+    if (b == null || b.mushaf == script || b.myRole != BookRole.owner) return;
+    b.mushaf = script;
     b.touch(now());
     _changed(id, index: true);
   }
@@ -654,6 +702,7 @@ class MarksStore extends ChangeNotifier {
       d.fixes.clear();
       d.comments.clear();
       d.links.clear();
+      d.reps.clear();
       d.cursors.clear();
     } else {
       _books.remove(id);
@@ -1027,7 +1076,7 @@ class MarksStore extends ChangeNotifier {
   }
 
   MarkOp addMark(String bookId, WordRef ref, MarkType type,
-      {String? sessionId, String comment = '', WordRef? to}) {
+      {String? sessionId, String comment = '', WordRef? to, List<WordRef> also = const []}) {
     final d = _data(bookId);
     final t = now();
     final m = Mark(
@@ -1036,6 +1085,7 @@ class MarksStore extends ChangeNotifier {
       sessionId: sessionId,
       ref: ref,
       to: to == null || to.key == ref.key ? null : to,
+      also: pairOf(ref, to, also),
       type: type,
       comment: comment.trim(),
       authorId: authorId,
@@ -1125,6 +1175,30 @@ class MarksStore extends ChangeNotifier {
         }
       });
 
+  /// [m]'s paired words made [words] (none: one word, or its run, again).
+  /// With no run, its first word in reading order is its [Mark.ref].
+  MarkOp setPair(Mark m, List<WordRef> words) => _editMark(m, (m) {
+        final first = m.to == null
+            ? ([m.ref, ...words.where((w) => !w.isWholeAyah)]..sort()).first
+            : m.ref;
+        m.also = pairOf(first, m.to, [m.ref, ...words]);
+        m.ref = first;
+      });
+
+  /// The words of [words] that pair with a mark on [ref] (to [to]): none of
+  /// its own, none twice, in order, at most [Mark.maxPair] with its own.
+  static List<WordRef> pairOf(WordRef ref, WordRef? to, Iterable<WordRef> words) {
+    bool inRun(WordRef w) =>
+        w.key == ref.key ||
+        (to != null && w.key > ref.key && w.key <= to.key);
+    final seen = <int>{};
+    final out = [
+      for (final w in words)
+        if (!w.isWholeAyah && !inRun(w) && seen.add(w.key)) w
+    ]..sort();
+    return out.length < Mark.maxPair ? out : out.sublist(0, Mark.maxPair - 1);
+  }
+
   MarkOp _editMark(Mark m, void Function(Mark) edit) {
     final d = _data(m.bookId);
     final op = MarkOp(m.bookId, [_snap(d, MarkKinds.mark, m.id)]);
@@ -1151,6 +1225,12 @@ class MarksStore extends ChangeNotifier {
       if (l.markId == m.id && !l.deleted) {
         changes.add(_snap(d, MarkKinds.link, l.id));
         _drop(d, MarkKinds.link, l);
+      }
+    }
+    for (final r in d.reps.values.toList()) {
+      if (r.markId == m.id && !r.deleted) {
+        changes.add(_snap(d, MarkKinds.rep, r.id));
+        _drop(d, MarkKinds.rep, r);
       }
     }
     _drop(d, MarkKinds.mark, live);
@@ -1183,6 +1263,57 @@ class MarksStore extends ChangeNotifier {
     d.links[l.id] = l;
     _changed(m.bookId);
     return MarkOp(m.bookId, [(MarkKinds.link, l.id, null)]);
+  }
+
+  /// How many times [m] has been recited over: today, and in all (everyone's
+  /// counts, from every device).
+  ({int today, int total}) repsOf(Mark m) {
+    final today = MarkRep.dayOf(now());
+    var t = 0, all = 0;
+    for (final r in _books[m.bookId]?.repsByMark[m.id] ?? const <MarkRep>[]) {
+      all += r.count;
+      if (r.day == today) t += r.count;
+    }
+    return (today: t, total: all);
+  }
+
+  /// One more repetition of [m] today ([by] -1: one fewer; never below 0) —
+  /// on this person's row for today.
+  void addRep(Mark m, {int by = 1}) {
+    final d = _data(m.bookId);
+    final day = MarkRep.dayOf(now());
+    final mine = (d.repsByMark[m.id] ?? const <MarkRep>[])
+        .where((r) => r.day == day && r.authorId == authorId)
+        .firstOrNull;
+    final t = now();
+    if (mine == null) {
+      if (by <= 0) return;
+      final r = MarkRep(
+        id: _newId(),
+        markId: m.id,
+        bookId: m.bookId,
+        day: day,
+        count: by,
+        authorId: authorId,
+        clientUpdated: t,
+      );
+      d.reps[r.id] = r;
+    } else {
+      final n = (mine.count + by).clamp(0, 1 << 30);
+      if (n == mine.count) return;
+      mine
+        ..count = n
+        ..touch(t);
+    }
+    _changed(m.bookId);
+  }
+
+  /// Today's count of [m] (this person's) back to 0.
+  void resetRepsToday(Mark m) {
+    final n = (_books[m.bookId]?.repsByMark[m.id] ?? const <MarkRep>[])
+        .where((r) => r.day == MarkRep.dayOf(now()) && r.authorId == authorId)
+        .fold(0, (a, r) => a + r.count);
+    if (n > 0) addRep(m, by: -n);
   }
 
   void removeLink(MarkLink l) {
@@ -1297,6 +1428,7 @@ class MarksStore extends ChangeNotifier {
     mergeKind(MarkKinds.fix, cs.fixes);
     mergeKind(MarkKinds.comment, cs.comments);
     mergeKind(MarkKinds.link, cs.links);
+    mergeKind(MarkKinds.rep, cs.reps);
     if (touched.isEmpty && !index) return res;
     _version++;
     for (final id in touched) {
@@ -1338,6 +1470,7 @@ class MarksStore extends ChangeNotifier {
       MarkKinds.fix: [...d.fixes.values.where((r) => r.dirty)],
       MarkKinds.comment: [...d.comments.values.where((r) => r.dirty)],
       MarkKinds.link: [...d.links.values.where((r) => r.dirty)],
+      MarkKinds.rep: [...d.reps.values.where((r) => r.dirty)],
     };
   }
 
@@ -1393,6 +1526,7 @@ class MarksStore extends ChangeNotifier {
       if (!b.dirty || remote.clientUpdated > b.clientUpdated) {
         b
           ..name = remote.name
+          ..mushaf = remote.mushaf
           ..clientUpdated = remote.clientUpdated
           ..dirty = false;
       }
@@ -1481,6 +1615,9 @@ class MarksStore extends ChangeNotifier {
             for (final r in (b['links'] as List? ?? const [])) {
               MarkLink.fromJson((r as Map).cast());
             }
+            for (final r in (b['reps'] as List? ?? const [])) {
+              MarkRep.fromJson((r as Map).cast());
+            }
             return b;
           }()
       ];
@@ -1499,8 +1636,9 @@ class MarksStore extends ChangeNotifier {
   /// written on it.
   MarkBook addCopy(Map<String, dynamic> raw, {String? name, bool activate = true}) {
     final ids = <String, String>{};
+    // (With the repetitions, which [countOf] doesn't count as records.)
     final lists = <String, List<Map<String, dynamic>>>{
-      for (final k in _recordLists)
+      for (final k in [..._recordLists, 'reps'])
         k: [
           for (final r in (raw[k] as List? ?? const []))
             if ((r as Map)['del'] != true) r.cast<String, dynamic>()
@@ -1555,7 +1693,8 @@ class MarksStore extends ChangeNotifier {
   int addInto(Map<String, dynamic> raw, String bookId) {
     final d = _books[bookId];
     if (d == null) return 0;
-    String same(Mark m) => '${m.ref.key}-${m.isSpan ? m.to!.key : null}-${m.type.code}';
+    String same(Mark m) =>
+        '${m.ref.key}-${m.isSpan ? m.to!.key : null}-${encodeAlso(m.also)}-${m.type.code}';
     final have = {for (final m in d.marks.values) if (!m.deleted) same(m)};
     final ids = <String, String>{};
     final marks = <Map<String, dynamic>>[];
@@ -1590,6 +1729,7 @@ class MarksStore extends ChangeNotifier {
       'fixes': along('fixes'),
       'comments': along('comments'),
       'links': along('links'),
+      'reps': along('reps'),
     });
     d.invalidate();
     _changed(bookId, index: true);
@@ -1640,6 +1780,7 @@ class MarksStore extends ChangeNotifier {
     final fixes = <MarkFix>[];
     final comments = <MarkComment>[];
     final links = <MarkLink>[];
+    final reps = <MarkRep>[];
     for (final raw in (j['books'] as List? ?? const [])) {
       final b = (raw as Map).cast<String, dynamic>();
       books.add(MarkBook.fromJson((b['book'] as Map).cast<String, dynamic>())
@@ -1659,6 +1800,9 @@ class MarksStore extends ChangeNotifier {
       for (final r in (b['links'] as List? ?? const [])) {
         links.add(MarkLink.fromJson((r as Map).cast()));
       }
+      for (final r in (b['reps'] as List? ?? const [])) {
+        reps.add(MarkRep.fromJson((r as Map).cast()));
+      }
     }
     // A book we already have keeps its own sync state.
     for (final b in books) {
@@ -1676,7 +1820,8 @@ class MarksStore extends ChangeNotifier {
         marks: marks,
         fixes: fixes,
         comments: comments,
-        links: links));
+        links: links,
+        reps: reps));
   }
 }
 

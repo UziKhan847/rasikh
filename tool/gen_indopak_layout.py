@@ -11,10 +11,11 @@ from its scan's own atlases), from the set's indopak_elements.json:
     python3 tool/gen_indopak_layout.py
 
 The set (assets/quran/indopak_print/{high,low}/, gitignored) comes from
-docs/indo_pak.zip: atlas_indopak_<tier>.zip, each with the same
-indopak_elements.json (kept in the set's folder; it isn't in the pack).
+docs/indo_pak_refined.zip, the cleaned scan's atlases, by
+tool/indopak_print/gen_indopak_print.py, which writes indopak_elements.json
+too (kept in the set's folder; it isn't in the pack).
 
-Its pages are whole (MUSF v3 with groups): the text and sūrah banners, and
+Its pages are whole (MUSF v4 with groups): the text and sūrah banners, and
 the border, margins, header and footer, which the app shows or leaves out
 (Settings: page margins). File page N is printed page N + 1; the app counts
 the files, 1..847.

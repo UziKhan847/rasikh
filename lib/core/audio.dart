@@ -8,6 +8,94 @@ import 'package:audioplayers/audioplayers.dart';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 
+/// Where downloaded recitation lives: `{appDocs}/noor_quran` on phones
+/// (each app has its own private folder there). On computers that would be
+/// `~/Documents/noor_quran`, which Qirāʼah Arabiyyah also uses — so Rāsikh
+/// keeps its own, in its support folder, and the first time adopts what's
+/// already in the shared one (see [adoptSharedAudio]). Null on the web.
+Future<Directory?> audioRoot() => _audioRoot ??= _resolveAudioRoot();
+Future<Directory?>? _audioRoot;
+
+/// Tests: audio lives in [dir] (and the fetch log is read afresh there).
+@visibleForTesting
+void debugSetAudioRoot(Directory dir) {
+  _audioRoot = Future.value(dir);
+  _FetchLog._file = null;
+  _FetchLog._mem = null;
+}
+
+/// Tests: the fetch log's keys, and recording one.
+@visibleForTesting
+Future<List<String>> debugFetchLogKeys() async =>
+    (await _FetchLog._load()).keys.toList();
+@visibleForTesting
+Future<void> debugFetchLogRecord(String key) => _FetchLog.record(key);
+
+Future<Directory?> _resolveAudioRoot() async {
+  try {
+    final docs = await getApplicationDocumentsDirectory();
+    final shared = Directory('${docs.path}/noor_quran');
+    if (!(Platform.isLinux || Platform.isWindows || Platform.isMacOS)) {
+      return shared;
+    }
+    final own = Directory('${(await getApplicationSupportDirectory()).path}/audio');
+    await adoptSharedAudio(shared, own);
+    return own;
+  } catch (_) {
+    return null; // web: no local storage — stream instead
+  }
+}
+
+/// Once: what's in [shared] comes into [own], so audio downloaded before
+/// Rāsikh had its own folder isn't fetched again. Hard links where the
+/// system has them (no second copy on disk, and deleting one app's file
+/// leaves the other's), a plain copy otherwise. The fetch log is always a
+/// copy: each app keeps its own. A marker file says it's done.
+@visibleForTesting
+Future<void> adoptSharedAudio(Directory shared, Directory own) async {
+  final marker = File('${own.path}/.adopted');
+  if (await marker.exists()) return;
+  await own.create(recursive: true);
+  if (await shared.exists()) {
+    var linked = false;
+    if (Platform.isLinux) {
+      try {
+        final r = await Process.run(
+            'cp', ['-al', '--no-clobber', '${shared.path}/.', own.path]);
+        linked = r.exitCode == 0;
+      } catch (_) {}
+    }
+    await for (final e in shared.list(recursive: true, followLinks: false)) {
+      if (e is! File) continue;
+      final rel = e.path.substring(shared.path.length + 1);
+      final to = File('${own.path}/$rel');
+      final isLog = rel == 'fetch_log.json';
+      if (linked && !isLog) continue;
+      try {
+        if (isLog && await to.exists()) await to.delete(); // a link: unshare it
+        if (await to.exists()) continue;
+        await to.parent.create(recursive: true);
+        await e.copy(to.path);
+      } catch (_) {}
+    }
+  }
+  await marker.writeAsString(DateTime.now().toIso8601String());
+}
+
+/// Bytes of every file in [dir] (0 if it isn't there).
+Future<int> dirBytes(Directory? dir) async {
+  if (dir == null || !await dir.exists()) return 0;
+  var total = 0;
+  await for (final e in dir.list(recursive: true, followLinks: false)) {
+    if (e is File) {
+      try {
+        total += await e.length();
+      } catch (_) {}
+    }
+  }
+  return total;
+}
+
 /// Quran Foundation's terms for offline-caching their API/CDN content
 /// require cached data to be refreshed at least weekly. This tracks when
 /// each quran.com-family file (timings, word-by-word audio, and verse audio
@@ -16,7 +104,7 @@ import 'package:path_provider/path_provider.dart';
 /// anything older than 7 days. EveryAyah-origin files are deliberately never
 /// recorded here — a different provider, with no such requirement confirmed.
 ///
-/// Manifest: `{appDocs}/noor_quran/fetch_log.json`, `{key: isoTimestamp}`.
+/// Manifest: `{audioRoot}/fetch_log.json`, `{key: isoTimestamp}`.
 /// Key formats: `timings:{rid}:{surah}`, `wbw:{s}:{v}:{w}`,
 /// `verse:{reciter}:{s}:{v}`.
 class _FetchLog {
@@ -27,8 +115,8 @@ class _FetchLog {
   static Future<File?> _resolveFile() async {
     if (_file != null) return _file;
     try {
-      final b = await getApplicationDocumentsDirectory();
-      final dir = Directory('${b.path}/noor_quran');
+      final dir = await audioRoot();
+      if (dir == null) return null;
       await dir.create(recursive: true);
       return _file = File('${dir.path}/fetch_log.json');
     } catch (_) {
@@ -61,6 +149,15 @@ class _FetchLog {
     final m = await _load();
     m[key] = DateTime.now().toIso8601String();
     await _save();
+  }
+
+  /// Forgets every key starting with [prefix]: what was deleted isn't
+  /// refreshed (fetched again) by the weekly pass.
+  static Future<void> forget(String prefix) async {
+    final m = await _load();
+    final before = m.length;
+    m.removeWhere((k, _) => k.startsWith(prefix));
+    if (m.length != before) await _save();
   }
 
   /// Keys whose last fetch is more than 7 days old. Keys never recorded
@@ -143,8 +240,9 @@ class WbwAudio {
 
   Future<Directory?> _localDir() async {
     try {
-      final base = await getApplicationDocumentsDirectory();
-      final dir = Directory('${base.path}/noor_quran/wbw');
+      final base = await audioRoot();
+      if (base == null) return null;
+      final dir = Directory('${base.path}/wbw');
       await dir.create(recursive: true);
       return dir;
     } catch (_) {
@@ -302,6 +400,7 @@ class WbwAudio {
         } catch (_) {}
       }
     }
+    await _FetchLog.forget('wbw:$surah:');
   }
 
   /// Deletes every downloaded word-by-word audio file.
@@ -315,6 +414,7 @@ class WbwAudio {
         } catch (_) {}
       }
     }
+    await _FetchLog.forget('wbw:');
   }
 
   /// Re-fetches word-by-word files older than 7 days. See
@@ -414,8 +514,9 @@ class AyahAudio {
 
   Future<Directory?> _localDir(String reciter) async {
     try {
-      final b = await getApplicationDocumentsDirectory();
-      final dir = Directory('${b.path}/noor_quran/$reciter');
+      final b = await audioRoot();
+      if (b == null) return null;
+      final dir = Directory('${b.path}/$reciter');
       await dir.create(recursive: true);
       return dir;
     } catch (_) {
@@ -489,8 +590,9 @@ class AyahAudio {
 
   Future<Directory?> _timingsDir() async {
     try {
-      final b = await getApplicationDocumentsDirectory();
-      final dir = Directory('${b.path}/noor_quran/timings');
+      final b = await audioRoot();
+      if (b == null) return null;
+      final dir = Directory('${b.path}/timings');
       await dir.create(recursive: true);
       return dir;
     } catch (_) {
@@ -747,6 +849,7 @@ class AyahAudio {
         } catch (_) {}
       }
     }
+    await _FetchLog.forget('verse:$reciter:$surah:');
   }
 
   /// Deletes every downloaded verse audio file for [reciter].
@@ -760,6 +863,22 @@ class AyahAudio {
         } catch (_) {}
       }
     }
+    await _FetchLog.forget('verse:$reciter:');
+  }
+
+  /// Bytes of the saved word timings (every reciter).
+  Future<int> timingsBytes() async => dirBytes(await _timingsDir());
+
+  /// Deletes the saved word timings; they're fetched again when needed.
+  Future<void> deleteTimings() async {
+    final dir = await _timingsDir();
+    _timings.clear();
+    if (dir != null && await dir.exists()) {
+      try {
+        await dir.delete(recursive: true);
+      } catch (_) {}
+    }
+    await _FetchLog.forget('timings:');
   }
 
   /// Re-fetches this reciter's quran.com-sourced timings/verse audio older

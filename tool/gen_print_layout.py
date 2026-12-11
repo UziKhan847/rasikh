@@ -167,6 +167,7 @@ def main():
         if signed:
             text_waqf[(su, ve)] = signed
     checked = agreed = by_geometry = 0
+    moved = []
     shared, pages = read_manifest(HIGH)
     frame = next(s for s in shared if s[4] == KIND_FRAME)
     z = zipfile.ZipFile(SVGS)
@@ -311,16 +312,30 @@ def main():
                 # left edge, right to left — on its own line.
                 mid = sprites[k][0] + sprites[k][2] / 2
 
+                # A sign stands over its word: the word's centre a little
+                # under the sign's, never most of a line above it.
+                def under(q):
+                    rise = cy(q) - cy(k)
+                    return -PITCH_PX * .25 <= rise <= PITCH_PX * .9
+
                 def away(q):
                     x = sprites[q][0]
-                    dy = abs(cy(q) - cy(k))
-                    return (dy > PITCH_PX * .6, abs(mid - x), dy)
+                    return (not under(q), abs(mid - x), abs(cy(q) - cy(k)))
 
                 near = min((q for q in word_keys if q[:2] == (su, ve)), key=away)
                 by_place = words_of(su, ve, near[3])[0]
                 signed = text_waqf.get((su, ve), [])
+                # (Unless the text's word isn't on the line under the sign:
+                # the print pauses elsewhere, as 29:33's after تَحْزَنْ where
+                # the text has it after ذَرْعًا.)
+                nth = None
                 if len(signed) == print_waqf[(su, ve)]:
                     nth = signed[waqf_nums[(su, ve)].index(i)]
+                    if not any(under(q) for q in word_keys
+                               if q[:2] == (su, ve) and words_of(su, ve, q[3])[0] == nth):
+                        moved.append((p, su, ve, nth, by_place))
+                        nth = None
+                if nth is not None:
                     attach[pack(*k)] = nth
                     checked += 1
                     agreed += by_place == nth
@@ -351,6 +366,8 @@ def main():
     }, open(f"{ED['root']}/pages.json", 'w'), separators=(',', ':'))
     print(f'waqf signs: {checked} by the text ({agreed} where they stand agrees), '
           f'{by_geometry} by where they stand')
+    for m in moved:
+        print('  by where it stands, the text\'s word off its line: p.%d %d:%d token %d -> %d' % m)
     lines = defaultdict(int)
     for pg in layout:
         lines[len(pg)] += 1

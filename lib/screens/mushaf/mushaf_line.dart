@@ -128,6 +128,24 @@ class MushafLineSpec {
   /// stay atlas sprites like any other word.
   final int focus;
 
+  /// A mark over several words: the last of them (a [WordRef.key]); they're
+  /// all in focus. -1: [focus] alone.
+  final int focusTo;
+
+  /// A mark's words paired with it, apart from it ([WordRef.key]s): in
+  /// focus too.
+  final List<int> focusAlso;
+
+  /// Whether [key] is in the focus [focus]..[focusTo] or one of [also].
+  /// (Not an āyah's ۝ in the middle of it: the keys put it at its āyah's
+  /// start, not its end.)
+  static bool inFocus(int key, int focus, int focusTo, [List<int> also = const []]) {
+    if (focus < 0) return false;
+    if (key == focus) return true;
+    if (also.contains(key)) return true;
+    return focusTo > focus && key > focus && key <= focusTo && key % 1000 != 0;
+  }
+
   /// The words were re-wrapped from their muṣḥaf lines (a verse card): a
   /// word that ended a muṣḥaf line has no stored gap to the next, so it
   /// takes a plain space.
@@ -189,6 +207,8 @@ class MushafLineSpec {
     MarkPalette? markPal,
     List<Color>? tajwid,
     int focus = -1,
+    int focusTo = -1,
+    List<int> focusAlso = const [],
     bool rewrap = false,
     int hideFrom = -1,
     bool justify = true,
@@ -217,7 +237,7 @@ class MushafLineSpec {
           ? -1
           : _wordKey(wd);
       final mv = marks.isEmpty || markPal == null ? null : marks[key];
-      final f = focus >= 0 && key == focus;
+      final f = inFocus(key, focus, focusTo, focusAlso);
       if (st == 0 && mv == null && !f) continue;
       variant.write('$i:$st');
       if (mv != null) variant.write(':${mv.hashCode}');
@@ -254,6 +274,8 @@ class MushafLineSpec {
       markPal,
       tajwid,
       focus,
+      focusTo,
+      focusAlso,
       rewrap,
       hide < 0 ? -1 : t0 + hide,
       justify,
@@ -288,6 +310,8 @@ class MushafLineSpec {
     this.markPal,
     this.tajwid,
     this.focus,
+    this.focusTo,
+    this.focusAlso,
     this.rewrap,
     this.hideFrom,
     this.justify,
@@ -324,6 +348,8 @@ class MushafLineSpec {
           markPal: markPal,
           tajwid: tajwid,
           focus: focus,
+          focusTo: focusTo,
+          focusAlso: focusAlso,
           rewrap: rewrap,
           hideFrom: hideFrom,
           justify: justify,
@@ -352,7 +378,8 @@ class MushafLineSpec {
       WordRef.fromGlobal(wd.ayah, wd.isMarker ? -1 : wd.wordIdx).key;
 
   /// Whether [wd] is the word in focus.
-  bool isFocus(MushafWord wd) => focus >= 0 && _wordKey(wd) == focus;
+  bool isFocus(MushafWord wd) =>
+      focus >= 0 && inFocus(_wordKey(wd), focus, focusTo, focusAlso);
 
   /// 0 plain, 1 the word being recited/played, 2 inside the recited āyah.
   static int tokenState(
@@ -852,7 +879,7 @@ LaidLine _shape(MushafLineSpec s) {
   final spans = <InlineSpan>[];
   final ranges = <(int, int)>[];
   final marked = <(int, MarkVisual)>[];
-  var focusAt = -1;
+  final focusAt = <int>[];
   var chars = 0;
   for (var i = 0; i < l.words.length; i++) {
     final wd = l.words[i];
@@ -866,7 +893,7 @@ LaidLine _shape(MushafLineSpec s) {
           ).key];
     final hidden = s.isHidden(i);
     final f = !hidden && s.isFocus(wd);
-    if (f) focusAt = i;
+    if (f) focusAt.add(i);
     final over = hidden
         ? null
         : (st == 1 || f ? s.strongBg : (st == 2 ? s.verseBg : null));
@@ -948,7 +975,7 @@ LaidLine _shape(MushafLineSpec s) {
       for (final (i, v) in marked)
         if (boxes[i].$2 > boxes[i].$1) (boxes[i].$1, boxes[i].$2, v),
     ],
-    [if (focusAt >= 0) boxes[focusAt]],
+    [for (final i in focusAt) boxes[i]],
   );
 }
 

@@ -37,3 +37,9 @@ assets/quran/bahraini/
 
 # Working files: sources, fixes and notes (kept locally, not in the repo).
 docs/
+
+# Python caches and IDE files
+__pycache__/
+*.pyc
+.idea/
+*.iml

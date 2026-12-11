@@ -16,7 +16,34 @@ class MemoryServer {
   final tables = <String, Map<String, Map<String, dynamic>>>{
     for (final c in Wire.collections) c: {},
   };
-  final invites = <String, Map<String, dynamic>>{}; // code → {book, role, uses, max, expires}
+  final invites = <String, Map<String, dynamic>>{}; // code → {book, role, uses, max, expires, length}
+
+  /// Collections this server doesn't have (one from before them): "not
+  /// found", as PocketBase says.
+  final missing = <String>{};
+
+  /// When each member's share ends: '$book/$user' → end.
+  final terms = <String, DateTime>{};
+
+  /// The server's clock (tests move it on).
+  DateTime Function() now = DateTime.now;
+
+  /// Members whose share has ended leave the book (the server does this
+  /// every 10 minutes; here, before each call that reads books).
+  void endShares() {
+    final t = now();
+    for (final e in terms.entries.toList()) {
+      if (!e.value.isBefore(t)) continue;
+      final [book, user] = e.key.split('/');
+      dropMember(book, user);
+    }
+  }
+
+  void dropMember(String book, String user) {
+    (books[book]?['listeners'] as List?)?.remove(user);
+    (books[book]?['checkers'] as List?)?.remove(user);
+    terms.remove('$book/$user');
+  }
 
   /// Each account's own things: user id → key → row (private).
   final state = <String, Map<String, StateRow>>{};
@@ -41,6 +68,7 @@ class MemoryServer {
     'mark_fixes': 'fixed_by',
     'mark_comments': 'author',
     'mark_links': 'author',
+    'mark_reps': 'author',
   };
 }
 
@@ -152,6 +180,7 @@ class MemorySyncBackend implements SyncBackend {
 
   @override
   Future<List<Map<String, dynamic>>> listBooks() async {
+    server.endShares();
     final uid = _uid;
     return [
       for (final b in server.books.values)
@@ -181,6 +210,7 @@ class MemorySyncBackend implements SyncBackend {
       }
       cur
         ..['name'] = wire['name']
+        ..['mushaf'] = wire['mushaf']
         ..['client_updated'] = wire['client_updated']
         ..['updated'] = server._stamp();
     }
@@ -199,6 +229,9 @@ class MemorySyncBackend implements SyncBackend {
   Future<PushResult> push(
       String collection, List<Map<String, dynamic>> rows) async {
     final uid = _uid;
+    if (server.missing.contains(collection)) {
+      return PushResult(const [], [for (final r in rows) (r['id'] as String, SyncError.forbidden)]);
+    }
     final table = server.tables[collection]!;
     final authorField = MemoryServer._authorField[collection]!;
     final accepted = <(String, String)>[];
@@ -241,7 +274,9 @@ class MemorySyncBackend implements SyncBackend {
   @override
   Future<List<Map<String, dynamic>>> pull(
       String collection, String bookId, String? since) async {
+    server.endShares();
     final uid = _uid;
+    if (server.missing.contains(collection)) throw const SyncException(SyncError.forbidden);
     if (!server._member(bookId, uid)) {
       throw const SyncException(SyncError.forbidden);
     }
@@ -258,7 +293,8 @@ class MemorySyncBackend implements SyncBackend {
   }
 
   @override
-  Future<Invite> createInvite(String bookId, BookRole role) async {
+  Future<Invite> createInvite(String bookId, BookRole role,
+      {ShareLength length = const ShareLength.forever()}) async {
     final uid = _uid;
     if (!server._owner(bookId, uid)) {
       throw const SyncException(SyncError.forbidden);
@@ -274,8 +310,9 @@ class MemorySyncBackend implements SyncBackend {
       'uses': 0,
       'max': 20,
       'expires': expires,
+      'length': length,
     };
-    return Invite(code, role, expires);
+    return Invite(code, role, expires, length: length);
   }
 
   @override
@@ -292,12 +329,21 @@ class MemorySyncBackend implements SyncBackend {
     final field = inv['role'] == 'checker' ? 'checkers' : 'listeners';
     final list = b[field] as List;
     if (!list.contains(uid) && b['owner'] != uid) list.add(uid);
+    if (b['owner'] != uid) {
+      final end = (inv['length'] as ShareLength).endFrom(server.now());
+      if (end == null) {
+        server.terms.remove('${b['id']}/$uid');
+      } else {
+        server.terms['${b['id']}/$uid'] = end;
+      }
+    }
     inv['uses'] = (inv['uses'] as int) + 1;
     return b['id'] as String;
   }
 
   @override
   Future<List<BookMember>> members(String bookId) async {
+    server.endShares();
     final uid = _uid;
     if (!server._member(bookId, uid)) {
       throw const SyncException(SyncError.forbidden);
@@ -307,7 +353,8 @@ class MemorySyncBackend implements SyncBackend {
         id: id,
         username: server.users[id]?['username'] as String? ?? '',
         displayName: server.users[id]?['displayName'] as String? ?? '',
-        role: r);
+        role: r,
+        until: server.terms['$bookId/$id']);
     return [
       m(b['owner'] as String, BookRole.owner),
       for (final id in (b['listeners'] as List).cast<String>())
@@ -323,8 +370,21 @@ class MemorySyncBackend implements SyncBackend {
     if (!server._owner(bookId, uid)) {
       throw const SyncException(SyncError.forbidden);
     }
-    (server.books[bookId]!['listeners'] as List).remove(userId);
-    (server.books[bookId]!['checkers'] as List).remove(userId);
+    server.dropMember(bookId, userId);
+  }
+
+  @override
+  Future<void> setMemberEnd(String bookId, String userId, DateTime? until) async {
+    final uid = _uid;
+    if (!server._owner(bookId, uid) || userId == uid || !server._member(bookId, userId)) {
+      throw const SyncException(SyncError.forbidden);
+    }
+    if (until == null) {
+      server.terms.remove('$bookId/$userId');
+    } else {
+      if (!until.isAfter(server.now())) throw const SyncException(SyncError.invalid);
+      server.terms['$bookId/$userId'] = until;
+    }
   }
 
   @override
@@ -332,8 +392,7 @@ class MemorySyncBackend implements SyncBackend {
     final uid = _uid;
     final b = server.books[bookId];
     if (b == null) return;
-    (b['listeners'] as List).remove(uid);
-    (b['checkers'] as List).remove(uid);
+    server.dropMember(bookId, uid);
   }
 
   @override

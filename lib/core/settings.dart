@@ -150,6 +150,13 @@ class AppSettings extends ChangeNotifier implements DesignPrefs {
   /// Switching to another book (of marks) opens the muṣḥaf where that book
   /// was last open; off: the page stays as it is.
   bool bookOpensAtItsPage = true;
+
+  /// Opening one of your books switches to the muṣḥaf it was last read in.
+  bool bookMushafOwn = true;
+
+  /// Opening a book shared with you switches to its owner's muṣḥaf. Off by
+  /// default: a listener keeps the muṣḥaf they know.
+  bool bookMushafShared = false;
   String? followTier;
   String? followDir;
   bool followShowHeard = false;
@@ -158,6 +165,18 @@ class AppSettings extends ChangeNotifier implements DesignPrefs {
   /// whether what it hears is kept on this device to tune following by.
   String? followMic;
   bool followKeep = false;
+
+  /// Following while words are hidden stays on the āyah being recited
+  /// (see FollowSession.strict).
+  bool followStrict = true;
+
+  /// How long a book stays shared with someone, unless chosen otherwise when
+  /// sharing: 'forever' (until the owner stops it), or so many days.
+  String shareLength = 'forever';
+
+  /// Reviewing: once a mark has been repeated this many times today, on to
+  /// the next (0: off, one moves on oneself).
+  int reviewRepTarget = 0;
 
   /// Searching by voice (say «ابحث», then the words): off unless switched
   /// on — it keeps the microphone on while a muṣḥaf or the Reader is open.
@@ -327,6 +346,11 @@ class AppSettings extends ChangeNotifier implements DesignPrefs {
   /// The circles' first-run hint has been seen (a circle used).
   bool toolHintSeen = false;
   bool mushafTajwid = false; // tajwīd colours on the muṣḥaf page
+
+  /// The app in the colours of the muṣḥaf read, where it has its own (the
+  /// Indo-Pak print's black and white, the Bahrainy's blue and gold, the
+  /// 1405's with its tajwīd): lib/core/edition_theme.dart.
+  bool matchMushaf = true;
 
   /// A whole printed page — its border, margins, header and footer — where
   /// the print has them (Indo-Pak); off: the text alone, filling the room.
@@ -501,11 +525,19 @@ class AppSettings extends ChangeNotifier implements DesignPrefs {
     followWarned = m['followWarned'] == true;
     dockByCamera = m['dockByCamera'] == true;
     bookOpensAtItsPage = m['bookOpensAtItsPage'] != false;
+    bookMushafOwn = m['bookMushafOwn'] != false;
+    bookMushafShared = m['bookMushafShared'] == true;
     followTier = m['followTier'] as String?;
     followDir = m['followDir'] as String?;
     followShowHeard = m['followShowHeard'] == true;
     followMic = m['followMic'] as String?;
     followKeep = m['followKeep'] == true;
+    followStrict = m['followStrict'] != false;
+    reviewRepTarget = ((m['reviewRepTarget'] as num?)?.toInt() ?? 0).clamp(0, 100);
+    shareLength = switch (m['shareLength']) {
+      final String v when v == 'forever' || (int.tryParse(v) ?? 0) > 0 => v,
+      _ => 'forever',
+    };
     voiceSearch = m['voiceSearch'] == true;
     MushafPacks.dirs = {
       for (final e in ((m['packDirs'] as Map?) ?? const {}).entries)
@@ -587,6 +619,7 @@ class AppSettings extends ChangeNotifier implements DesignPrefs {
     };
     toolHintSeen = m['toolHintSeen'] ?? false;
     mushafTajwid = m['mushafTajwid'] ?? false;
+    matchMushaf = m['matchMushaf'] ?? true;
     mushafMargins = m['mushafMargins'] ?? false;
     reciter = m['reciter'] ?? 'tunaiji';
     readerLayout = m['readerLayout'] ?? 'cards';
@@ -632,11 +665,16 @@ class AppSettings extends ChangeNotifier implements DesignPrefs {
         'followWarned': followWarned,
         'dockByCamera': dockByCamera,
         'bookOpensAtItsPage': bookOpensAtItsPage,
+        'bookMushafOwn': bookMushafOwn,
+        'bookMushafShared': bookMushafShared,
         'followTier': followTier,
         'followDir': followDir,
         'followShowHeard': followShowHeard,
         'followMic': followMic,
         'followKeep': followKeep,
+        'followStrict': followStrict,
+        'shareLength': shareLength,
+        'reviewRepTarget': reviewRepTarget,
         'voiceSearch': voiceSearch,
         'packDirs': packDirs,
         'fluencyCardFont': fluencyCardFont,
@@ -683,6 +721,7 @@ class AppSettings extends ChangeNotifier implements DesignPrefs {
         'reviewScope': reviewScope,
         'toolHintSeen': toolHintSeen,
         'mushafTajwid': mushafTajwid,
+        'matchMushaf': matchMushaf,
         'mushafMargins': mushafMargins,
         'qfont': quranFontScale,
         'traceTol': traceTolerance,
@@ -1518,47 +1557,85 @@ class ProgressScope extends InheritedNotifier<ProgressStore> {
       context.getInheritedWidgetOfExactType<ProgressScope>()!.notifier!;
 }
 
-/// One-file backup of everything the learner has earned (settings, stars,
-/// streak, mistake queue) — the active profile's.
-/// Written to the app documents folder so it survives reinstalls when the
-/// user copies it off-device.
-class BackupService {
-  static const _file = 'noor_qaidah_backup.json';
+/// What a backup holds, shown before it's restored.
+class BackupInfo {
+  final DateTime? at;
+  final int books, marks;
+  const BackupInfo(this.at, this.books, this.marks);
+}
 
-  /// [marks] (the word-marks store) is included when given: its books,
-  /// sessions, marks and fixes go into the same file; so is [fluency]
-  /// (the Reader's fluency practice).
-  static Future<String?> export(AppSettings s,
-      {MarksStore? marks, FluencyStore? fluency}) async {
+/// One-file backup of everything the learner has earned (settings, stars,
+/// streak, mistake queue, marks, fluency) — the active profile's. The file
+/// goes where the learner chooses (a save dialog, or the share sheet), and
+/// comes back from a file they pick.
+class BackupService {
+  /// Where backups were written before they were files one chose; still
+  /// read, so an old one can be restored.
+  static const _legacy = 'noor_qaidah_backup.json';
+  static const kind = 'rasikh-backup';
+
+  static String fileName(DateTime at) =>
+      'rasikh-backup-${at.year}-${at.month.toString().padLeft(2, '0')}-${at.day.toString().padLeft(2, '0')}.json';
+
+  /// The backup, as the file's text. [marks] (the word-marks store) is
+  /// included when given, and so is [fluency] (the Reader's practice).
+  static Future<String> build(AppSettings s,
+      {MarksStore? marks, FluencyStore? fluency, DateTime? at}) async {
+    final p = await SharedPreferences.getInstance();
+    return jsonEncode({
+      'type': kind,
+      'at': (at ?? DateTime.now()).toIso8601String(),
+      if (marks != null && marks.ready) 'marks': marks.exportJson(),
+      if (fluency != null && fluency.loaded) 'fluency': fluency.toJson(),
+      'settings': p.getString(AppSettings._key),
+      'progress': p.getString(ProgressStore._key),
+      'streak': p.getString(ProgressStore._streakKey),
+      'review': p.getString(ProgressStore._reviewKey),
+      'reading': p.getString(ProgressStore._readingKey),
+    });
+  }
+
+  /// What [text] holds, or null if it isn't a backup this app made.
+  static BackupInfo? inspect(String text) {
     try {
-      final p = await SharedPreferences.getInstance();
-      final data = {
-        if (marks != null && marks.ready) 'marks': marks.exportJson(),
-        if (fluency != null && fluency.loaded) 'fluency': fluency.toJson(),
-        'settings': p.getString(AppSettings._key),
-        'progress': p.getString(ProgressStore._key),
-        'streak': p.getString(ProgressStore._streakKey),
-        'review': p.getString(ProgressStore._reviewKey),
-        'reading': p.getString(ProgressStore._readingKey),
-      };
-      final dir = await getApplicationDocumentsDirectory();
-      final f = File('${dir.path}/$_file');
-      await f.writeAsString(jsonEncode(data));
-      return f.path;
+      final m = jsonDecode(text);
+      if (m is! Map) return null;
+      // Older backups have no type: their settings are the sign.
+      if (m['type'] != kind && m['settings'] is! String) return null;
+      var books = 0, n = 0;
+      final mk = m['marks'];
+      if (mk is Map && mk['books'] is List) {
+        for (final b in mk['books'] as List) {
+          if (b is! Map) continue;
+          books++;
+          if (b['marks'] case final List l) n += l.length;
+        }
+      }
+      return BackupInfo(DateTime.tryParse('${m['at'] ?? ''}'), books, n);
     } catch (_) {
       return null;
     }
   }
 
-  /// Marks in the backup are MERGED into [marks] (never replacing what's
-  /// already here: a restore can't lose marks made since the backup).
-  static Future<bool> restore(AppSettings s, ProgressStore prog,
-      {MarksStore? marks, FluencyStore? fluency}) async {
+  /// The backup an earlier version wrote into the app's own folder, if any.
+  static Future<String?> legacyText() async {
     try {
       final dir = await getApplicationDocumentsDirectory();
-      final f = File('${dir.path}/$_file');
-      if (!await f.exists()) return false;
-      final m = jsonDecode(await f.readAsString()) as Map<String, dynamic>;
+      final f = File('${dir.path}/$_legacy');
+      return await f.exists() ? await f.readAsString() : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Restores [text]: settings and progress are the backup's; its marks are
+  /// MERGED into [marks] (never replacing what's already here: a restore
+  /// can't lose marks made since the backup). False if it isn't a backup.
+  static Future<bool> restoreText(String text, AppSettings s, ProgressStore prog,
+      {MarksStore? marks, FluencyStore? fluency}) async {
+    if (inspect(text) == null) return false;
+    try {
+      final m = jsonDecode(text) as Map<String, dynamic>;
       final p = await SharedPreferences.getInstance();
       final keys = {
         AppSettings._key: 'settings',

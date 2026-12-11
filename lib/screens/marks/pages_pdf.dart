@@ -267,7 +267,8 @@ List<List<bool>>? pageCodeOf(PagesExport e, int page, String bookName) {
     page: page,
     marks: [
       for (final m in ms)
-        CodedMark(m.ref, m.type, to: m.to, fixed: e.store.isFixed(m), comment: m.comment.trim()),
+        CodedMark(m.ref, m.type,
+            to: m.to, also: m.also, fixed: e.store.isFixed(m), comment: m.comment.trim()),
     ],
   )));
 }

@@ -11,6 +11,7 @@ import '../../ui/kit.dart';
 import '../../ui/mark_style.dart';
 import 'marking.dart';
 import '../../ui/bidi.dart';
+import 'rep_counter.dart';
 
 /// The bar shown while reviewing marks (muṣḥaf and verse cards): what the
 /// current mark is and where it stands in the queue, which kind the arrows
@@ -167,6 +168,17 @@ class ReviewBar extends StatelessWidget {
           ),
           icon(AppIcons.recite, context.l10n.rvReciteVerse,
               m == null ? null : onRepeatVerse),
+          // How many times it's been recited over; at a target, on.
+          RepCounter(
+            store: c.store,
+            mark: m,
+            ink: ink,
+            sub: sub,
+            accent: accent,
+            onTarget: () {
+              if (c.hasNext) c.next();
+            },
+          ),
           icon(AppIcons.undo, context.l10n.mkUndo, c.canUndo ? c.undo : null),
           const SizedBox(width: 2),
           // A fluency mark is read better, not fixed: how it went.

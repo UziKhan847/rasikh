@@ -1,4 +1,4 @@
-// READ SIDE ONLY (MUSF versions 2 and 3 — see mushaf_manifest_format.dart).
+// READ SIDE ONLY (MUSF versions 2 to 4 — see mushaf_manifest_format.dart).
 //
 //   MushafReader            LAZY — recommended. Holds the raw bytes and decodes
 //                            one page on demand.
@@ -7,10 +7,11 @@
 // RENDERING a page (two drawRawAtlas calls, see mushaf_atlas_page.dart):
 //   page sprites  (page atlas):   source = (sprX, sprY, W, H), placed 1:1 at (L, T)
 //   instances     (shared atlas): source = shared[i] rect,
-//                                 RSTransform(scale, 0, x, y)
+//                                 RSTransform(scos, ssin, x, y)
 //   identity of either = unpackSpriteId(id) -> surah / verse / index / type
 
 import 'dart:collection';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'mushaf_manifest_format.dart';
@@ -61,10 +62,12 @@ class SharedSprite {
     this.colour = false,
   });
 
-  final int sprX;
-  final int sprY;
-  final int width;
-  final int height;
+  /// Its rect in the shared atlas (v4: to a quarter texel, a rule cut to
+  /// its length from a long line).
+  final double sprX;
+  final double sprY;
+  final double width;
+  final double height;
   final SharedKind kind;
   final int value; // the digit for SharedKind.digit
 
@@ -78,16 +81,45 @@ class SpriteInstance {
   const SpriteInstance({
     required this.id,
     required this.shared,
-    required this.scale,
+    required double scale,
     required this.x,
     required this.y,
-  });
+    this.ssin = 0,
+    this.group = PageGroup.text,
+  }) : scos = scale;
 
   final int id; // packed id of the element (ayah marker: frame + digits share it)
   final int shared; // index into MushafReader.shared
-  final double scale; // uniform: sprite px -> page px
-  final double x; // sprite top-left on the page (px)
+
+  /// The turn and scale, sprite px -> page px, as an RSTransform's: an
+  /// unturned one's [scos] is its scale.
+  final double scos, ssin;
+  final double x; // where the sprite's top-left corner goes on the page (px)
   final double y;
+
+  /// What part of the page it is ([PageGroup]): v4 says; a v3 set's page
+  /// frame and rules are the border, the rest the lines' text.
+  final int group;
+
+  /// Sprite px -> page px.
+  double get scale => ssin == 0 ? scos.abs() : math.sqrt(scos * scos + ssin * ssin);
+
+  /// Its box on the page, turned or not: left, top, right, bottom.
+  (double, double, double, double) bounds(SharedSprite s) {
+    if (ssin == 0 && scos > 0) {
+      return (x, y, x + s.width * scos, y + s.height * scos);
+    }
+    final w = s.width, h = s.height;
+    var x0 = x, y0 = y, x1 = x, y1 = y;
+    for (final (u, v) in [(w, 0.0), (0.0, h), (w, h)]) {
+      final px = x + scos * u - ssin * v, py = y + ssin * u + scos * v;
+      x0 = math.min(x0, px);
+      x1 = math.max(x1, px);
+      y0 = math.min(y0, py);
+      y1 = math.max(y1, py);
+    }
+    return (x0, y0, x1, y1);
+  }
 }
 
 /// One page: its page-atlas sprites, its shared instances, sizes.
@@ -142,17 +174,20 @@ class MushafReader {
     _records = _pageTable + _pageCount * _pageEntry;
     _instances = _records + recordCount * _recordSize;
 
+    final floats = _sharedEntry >= kSharedEntrySizeV4;
     shared = List<SharedSprite>.generate(_sharedCount, (i) {
       final o = kHeaderSize + i * _sharedEntry;
+      // (v4: the rect in f32, then the rest as v3's.)
+      final m = floats ? o + 8 : o;
       return SharedSprite(
-        sprX: _bytes.getUint16(o, e),
-        sprY: _bytes.getUint16(o + 2, e),
-        width: _bytes.getUint16(o + 4, e),
-        height: _bytes.getUint16(o + 6, e),
+        sprX: floats ? _bytes.getFloat32(o, e) : _bytes.getUint16(o, e).toDouble(),
+        sprY: floats ? _bytes.getFloat32(o + 4, e) : _bytes.getUint16(o + 2, e).toDouble(),
+        width: floats ? _bytes.getFloat32(o + 8, e) : _bytes.getUint16(o + 4, e).toDouble(),
+        height: floats ? _bytes.getFloat32(o + 12, e) : _bytes.getUint16(o + 6, e).toDouble(),
         // (A kind from a newer set: drawn, as a border would be.)
-        kind: SharedKind.values.elementAtOrNull(_bytes.getUint8(o + 8)) ?? SharedKind.border,
-        value: _bytes.getUint8(o + 9),
-        colour: colourShared && _bytes.getUint8(o + 10) == 1,
+        kind: SharedKind.values.elementAtOrNull(_bytes.getUint8(m + 8)) ?? SharedKind.border,
+        value: _bytes.getUint8(m + 9),
+        colour: colourShared && _bytes.getUint8(m + 10) == 1,
       );
     }, growable: false);
 
@@ -213,14 +248,30 @@ class MushafReader {
         if (!_empty(_records + (firstRec + k) * _recordSize)) _record(_records + (firstRec + k) * _recordSize),
     ];
 
+    final turned = _instanceSize >= kInstanceSizeV4;
     final instances = List<SpriteInstance>.generate(instCount, (k) {
       final o = _instances + (firstInst + k) * _instanceSize;
+      final id = _bytes.getUint32(o, e), sh = _bytes.getUint16(o + 4, e);
+      if (turned) {
+        return SpriteInstance(
+          id: id,
+          shared: sh,
+          scale: _bytes.getInt16(o + 6, e) / kInstanceTurnOne,
+          ssin: _bytes.getInt16(o + 8, e) / kInstanceTurnOne,
+          x: _bytes.getInt16(o + 10, e) / kInstancePosUnits,
+          y: _bytes.getInt16(o + 12, e) / kInstancePosUnits,
+          group: _bytes.getUint8(o + 14),
+        );
+      }
       return SpriteInstance(
-        id: _bytes.getUint32(o, e),
-        shared: _bytes.getUint16(o + 4, e),
+        id: id,
+        shared: sh,
         scale: _bytes.getUint16(o + 6, e) / kInstanceScaleOne,
         x: _bytes.getInt16(o + 8, e) / kInstancePosUnits,
         y: _bytes.getInt16(o + 10, e) / kInstancePosUnits,
+        group: sh < shared.length && shared[sh].kind == SharedKind.pageFrame
+            ? PageGroup.border
+            : PageGroup.text,
       );
     }, growable: false);
 

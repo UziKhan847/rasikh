@@ -1,0 +1,7 @@
+# Rotates ~/nginx-logs (see logrotate.conf). A user unit: no root needed.
+[Unit]
+Description=Rotate the nginx site logs
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/logrotate --state %h/nginx-logs/.logrotate.state %h/.config/nginx-logs/logrotate.conf

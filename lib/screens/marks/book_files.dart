@@ -5,16 +5,19 @@ import 'package:file_selector/file_selector.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:printing/printing.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../../core/l10n.dart';
 import '../../core/marks/marks_store.dart';
 import '../../core/marks/pdf_book.dart';
+import '../../core/marks/print_code.dart';
 import '../../core/responsive.dart';
 import '../../core/theme.dart';
 import '../../ui/app_icons.dart';
 import '../../ui/book_cover.dart';
 import '../../ui/kit.dart' show showQToast;
+import 'scan_pages.dart' show scannedBooks;
 
 /// A book file: what [MarksStore.exportJson] gives, one book or several.
 const kBookFileExt = 'rasikhbook';
@@ -54,13 +57,17 @@ Future<bool> exportBooks(BuildContext context, MarksStore store,
   }
 }
 
-/// Books from a file, each a new book of one's own (never over one here).
+/// Books from a file, each a new book of one's own (never over one here):
+/// a book file, a PDF the app exported (the marks inside it), or printed
+/// pages — a PDF of them, or pictures (PNG, JPEG) — read by each page's QR
+/// code, as the scan does.
 Future<void> importBooks(BuildContext context, MarksStore store) async {
   final l = context.l10n;
   // A phone's file picker doesn't know the ending: any file, checked below.
   final file = await openFile(acceptedTypeGroups: [
     if (isDesktopPlatform())
-      const XTypeGroup(label: 'Rāsikh', extensions: [kBookFileExt, 'json', 'pdf']),
+      const XTypeGroup(
+          label: 'Rāsikh', extensions: [kBookFileExt, 'json', 'pdf', 'png', 'jpg', 'jpeg', 'webp']),
   ]);
   if (file == null || !context.mounted) return;
   try {
@@ -68,10 +75,11 @@ Future<void> importBooks(BuildContext context, MarksStore store) async {
     final bytes = await file.readAsBytes();
     // A PDF the app exported: the marks it carries inside.
     final pdf = bytes.length > 4 && String.fromCharCodes(bytes.take(5)) == '%PDF-';
-    final text = pdf ? bookFileInPdf(bytes) : utf8.decode(bytes);
+    final picture = !pdf && isPicture(bytes);
+    final text = pdf ? bookFileInPdf(bytes) : (picture ? null : utf8.decode(bytes));
     if (text == null) {
-      if (context.mounted) showQToast(context, l.bkPdfNoMarks);
-      return;
+      if (!context.mounted) return;
+      return await _importPrinted(context, store, bytes, pdf: pdf);
     }
     final books = MarksStore.readBooks(_payload(jsonDecode(text)));
     if (!context.mounted) return;
@@ -82,6 +90,39 @@ Future<void> importBooks(BuildContext context, MarksStore store) async {
   } catch (_) {
     if (context.mounted) showQToast(context, l.bkBadFile);
   }
+}
+
+/// Printed pages, as a PDF (printed, re-saved, scanned) or a picture: each
+/// page's QR code read, its marks added as a book.
+Future<void> _importPrinted(BuildContext context, MarksStore store, Uint8List bytes,
+    {required bool pdf}) async {
+  final l = context.l10n;
+  showQToast(context, l.bkScanReading);
+  final pages = <String, Map<int, PageCode>>{};
+  void take(List<String> codes) {
+    for (final c in [for (final t in codes) ?decodePageCode(t)]) {
+      (pages[c.bookId] ??= {})[c.page] = c;
+    }
+  }
+
+  if (pdf) {
+    // Each page drawn at 200 dpi: a printed code's square is 3 pixels.
+    await for (final page in Printing.raster(bytes, dpi: 200)) {
+      take(await compute(readQrCodesRgba, (page.width, page.height, page.pixels)));
+    }
+  } else {
+    take(await compute(readQrCodes, bytes));
+  }
+  if (!context.mounted) return;
+  final books = scannedBooks(store, pages);
+  if (books.isEmpty) {
+    showQToast(context, pdf ? l.bkPdfNoMarks : l.bkScanNone);
+    return;
+  }
+  final into =
+      await askImportTarget(context, store, (books.first['book'] as Map)['name'] as String? ?? '');
+  if (into == null || !context.mounted) return;
+  showQToast(context, importBooksInto(store, books, into, l));
 }
 
 // A whole backup has its marks inside.

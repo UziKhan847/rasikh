@@ -7,6 +7,7 @@ import 'package:flutter/scheduler.dart' show SchedulerBinding;
 import 'package:flutter/services.dart';
 
 import '../core/audio.dart';
+import '../core/edition_theme.dart';
 import '../core/follow/follow_debug.dart';
 import '../core/follow/follow_session.dart';
 import '../core/l10n.dart';
@@ -26,6 +27,7 @@ import '../data/original/original_atlas.dart';
 import 'mushaf/mushaf_style_screen.dart';
 import 'button_guide.dart';
 import 'keyboard_sheet.dart';
+import 'marks/rep_counter.dart' show canCountReps, countRep, uncountRep;
 import 'marks/word_menu.dart';
 import 'mushaf/trackpad_pager.dart';
 import 'mushaf/mushaf_index_sheet.dart';
@@ -33,7 +35,7 @@ import 'mushaf/pack_sheet.dart';
 import '../core/packs/pack_updates.dart';
 import 'quran_screen.dart';
 import '../core/memorize.dart';
-import '../core/mushaf_edition.dart' show mushafEditionName;
+import '../core/mushaf_edition.dart' show mushafEditionName, mushafEditionOn;
 import '../core/recite_back.dart';
 import 'mushaf/memorize_bar.dart';
 import 'mushaf/memorize_cards_screen.dart';
@@ -423,6 +425,13 @@ class _MushafPageScreenState extends State<MushafPageScreen>
   /// The word in focus: the reviewed mark, or a word an index count led to.
   WordRef? _focus;
 
+  /// A mark over several words, being reviewed: its last word (all of them
+  /// are in focus); null: [_focus] alone.
+  WordRef? _focusTo;
+
+  /// The words paired with the mark in focus, apart from it.
+  List<WordRef> _focusAlso = const [];
+
   bool get _reviewing => _review?.active ?? false;
 
   /// Mutashābih link mode: the mark whose likenesses are being tapped —
@@ -532,6 +541,7 @@ class _MushafPageScreenState extends State<MushafPageScreen>
     _booted = true;
     _seenSetting = SettingsScope.of(context).mushafScript;
     _script = widget.script ?? _seenSetting!;
+    _showLook();
     _page = widget.startPage < 1 ? 1 : widget.startPage;
     _ctrl = PageController(initialPage: _page - 1);
     final r = widget.review;
@@ -808,6 +818,8 @@ class _MushafPageScreenState extends State<MushafPageScreen>
     _review?.removeListener(_onReview);
     _review = r..addListener(_onReview);
     _focus = r.current?.ref;
+    _focusTo = r.current?.to;
+    _focusAlso = r.current?.also ?? const [];
     if (go && _focus != null) _goToWord(_focus!);
     if (mounted) setState(() {});
   }
@@ -820,10 +832,14 @@ class _MushafPageScreenState extends State<MushafPageScreen>
       setState(() {
         _review = null;
         _focus = null;
+        _focusTo = null;
+        _focusAlso = const [];
       });
       return;
     }
     final f = r.current?.ref;
+    _focusTo = r.current?.to;
+    _focusAlso = r.current?.also ?? const [];
     if (f != _focus) {
       _focus = f;
       if (f != null) _goToWord(f);
@@ -837,6 +853,106 @@ class _MushafPageScreenState extends State<MushafPageScreen>
 
   /// Turns to the page (or spread) holding [w], unless it's showing.
   void _goToWord(WordRef w) => _showPage(_pageOfWord(w));
+
+  // ── keys for the view and the marks ──
+
+  /// J and K: the next (or, [dir] -1, previous) mark of the book in focus,
+  /// from the one in focus or the page showing.
+  void _stepMarks(int dir) {
+    final store = MarksScope.maybeOf(context);
+    final book = store?.activeBook;
+    if (store == null || book == null) return;
+    final marks = [
+      for (final m in store.marksOf(book.id))
+        if (!m.type.isFluency && !m.type.isBreath) m
+    ]..sort((a, b) => a.ref.key.compareTo(b.ref.key));
+    if (marks.isEmpty) {
+      showQToast(context, context.l10n.kaNoMarks);
+      return;
+    }
+    final at = _focus;
+    final page = _pendingPage ?? _page;
+    Mark? next;
+    if (at != null) {
+      next = dir > 0
+          ? marks.where((m) => m.ref.key > at.key).firstOrNull
+          : marks.where((m) => m.ref.key < at.key).lastOrNull;
+    } else {
+      next = dir > 0
+          ? marks.where((m) => _pageOfWord(m.ref) >= page).firstOrNull
+          : marks.where((m) => _pageOfWord(m.ref) <= page).lastOrNull;
+    }
+    // Past the last (or first): round again.
+    next ??= dir > 0 ? marks.first : marks.last;
+    setState(() {
+      _focus = next!.ref;
+      _focusTo = next.isSpan ? next.to : null;
+      _focusAlso = next.also;
+    });
+    _goToWord(next.ref);
+  }
+
+  /// The muṣḥafs here now, in the picker's order: ones whose files are in.
+  List<String> get _mushafsHere => [
+        for (final e in kMushafKeyEditions)
+          if (mushafEditionOn(e) && MushafPacks.available(e.script!)) e.script!
+      ];
+
+  /// The next muṣḥaf of [_mushafsHere] (round again after the last).
+  void _stepMushaf(int dir) {
+    final here = _mushafsHere;
+    if (here.length < 2) return;
+    final i = here.indexOf(_script);
+    final next = here[(i + dir + here.length) % here.length];
+    _switchScript(next);
+    showQToast(context, mushafEditionName(context.l10n, next));
+  }
+
+  /// Alt and a number: the picker's muṣḥaf of that place (its files asked
+  /// for first, if they aren't here).
+  Future<void> _mushafKey(int i) async {
+    if (i >= kMushafKeyEditions.length) return;
+    final e = kMushafKeyEditions[i];
+    if (!mushafEditionOn(e) || e.script == _script) return;
+    if (!await ensureMushafPack(context, e.script!) || !mounted) return;
+    _switchScript(e.script!);
+    showQToast(context, mushafEditionName(context.l10n, e.script!));
+  }
+
+  /// Shift and T: the light theme's next paper; a dark theme's own page or
+  /// its mono one.
+  void _stepPaper(AppSettings s) {
+    final l = context.l10n;
+    if (s.isDarkTheme) {
+      final mono = s.mushafPaperDark != 'mono';
+      s.update(() => s.mushafPaperDark = mono ? 'mono' : 'default');
+      showQToast(context, mono ? l.paperMono : l.paperDefault);
+      return;
+    }
+    if (s.appTheme != 'light') return;
+    final papers = [
+      ('white', l.paperWhite),
+      ('cream', l.paperCream),
+      ('madani', l.paperMadani),
+      ('mono', l.paperMono),
+      ('tile1', l.paperTile1),
+      ('tile2', l.paperTile2),
+      ('tile3', l.paperTile3),
+    ];
+    final i = papers.indexWhere((p) => p.$1 == s.mushafPaper);
+    final (id, label) = papers[(i + 1) % papers.length];
+    s.update(() => s.mushafPaper = id);
+    showQToast(context, label);
+  }
+
+  /// C: the tajwīd colours, where the muṣḥaf has them.
+  void _toggleTajwid(AppSettings s) {
+    if (!canShowTajwid(_script)) {
+      showQToast(context, context.l10n.edNoColouring);
+      return;
+    }
+    s.update(() => s.mushafTajwid = !s.mushafTajwid);
+  }
 
   /// Turns to [pg] (or its spread), unless it's showing.
   /// The active book, as last seen: a change is a switch of books.
@@ -865,9 +981,11 @@ class _MushafPageScreenState extends State<MushafPageScreen>
 
   void _showPage(int pg) {
     final s = SettingsScope.of(context);
+    // Mid-turn: where it's headed, not the page it's leaving.
+    final now = _turningTo ?? _page;
     final shown = (_desktop && _view(s) == 'spread') || _phoneSpread
-        ? _spreadStart(pg) == _spreadStart(_page)
-        : pg == _page;
+        ? _spreadStart(pg) == _spreadStart(now)
+        : pg == now;
     if (!shown) {
       _jump(pg, animate: true);
     } else if (pg != _page) {
@@ -1374,7 +1492,8 @@ class _MushafPageScreenState extends State<MushafPageScreen>
 
   /// A right-click's menu on a word or ۝ — or, with [to], on the words
   /// dragged over from it.
-  void _wordMenu(MushafWord wd, Offset at, {WordRef? to, VoidCallback? onClosed}) {
+  void _wordMenu(MushafWord wd, Offset at,
+      {WordRef? to, List<WordRef>? pair, VoidCallback? onClosed}) {
     _lastWordTap = DateTime.now();
     final ref = WordRef.fromGlobal(wd.ayah, wd.isMarker ? -1 : wd.wordIdx);
     showWordMenu(
@@ -1382,6 +1501,7 @@ class _MushafPageScreenState extends State<MushafPageScreen>
       at,
       ref: ref,
       to: to,
+      pair: pair,
       onClosed: onClosed,
       script: _script,
       sessionId: _marking.active ? _marking.sessionId : null,
@@ -1430,12 +1550,69 @@ class _MushafPageScreenState extends State<MushafPageScreen>
   }
 
   /// Link mode's banner: what to do, how many are linked, Cancel and Done.
-  Widget _linkBar(MushafPaper paper) {
+  /// With [axis], in a tool bar's place (Hifẓ: off the page), else
+  /// floating over the top.
+  Widget _linkBar(MushafPaper paper, {Axis? axis}) {
     final m = _linking!;
     final store = MarksScope.of(context);
     final n = store.linksOf(m).length;
     final accent = paper.id == 'mono' ? paper.ink : paper.acc;
+    final vertical = axis == Axis.vertical;
+    final title = Text(
+        '${context.l10n.mkMutashabih} · '
+        '${linkLabel(_script, m.ref)}',
+        maxLines: vertical ? 2 : 1,
+        overflow: TextOverflow.ellipsis,
+        textAlign: vertical ? TextAlign.center : null,
+        style: uiStyle(context, size: 13, weight: FontWeight.w700, color: paper.ink));
+    final hint = Text(context.l10n.mtLinkBanner,
+        maxLines: vertical ? 5 : (axis != null ? 1 : 2),
+        overflow: TextOverflow.ellipsis,
+        textAlign: vertical ? TextAlign.center : null,
+        style: uiStyle(context, size: 12, color: paper.sub));
+    final cancel = TextButton(
+      onPressed: _endLinking,
+      child: Text(context.l10n.cancel, style: uiStyle(context, size: 13.5, color: paper.sub)),
+    );
+    final done = FilledButton(
+      onPressed: n == 0 ? null : () => setState(() => _linking = null),
+      style: FilledButton.styleFrom(
+        backgroundColor: accent,
+        foregroundColor: paper.chrome,
+        minimumSize: const Size(0, 38),
+      ),
+      child: Text(context.l10n.mtDone(n)),
+    );
+    final icon = Icon(AppIcons.link, color: accent, size: 20);
+    if (vertical) {
+      return Column(
+        key: const ValueKey('link-bar'),
+        mainAxisSize: MainAxisSize.min,
+        children: [icon, const SizedBox(height: 6), title, const SizedBox(height: 4), hint,
+          const SizedBox(height: 8), done, cancel],
+      );
+    }
+    final row = Row(children: [
+      icon,
+      const SizedBox(width: 10),
+      Expanded(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [title, hint],
+        ),
+      ),
+      cancel,
+      done,
+    ]);
+    if (axis != null) {
+      return Padding(
+          key: const ValueKey('link-bar'),
+          padding: const EdgeInsets.fromLTRB(10, 0, 4, 0),
+          child: row);
+    }
     return Container(
+      key: const ValueKey('link-bar'),
       constraints: const BoxConstraints(maxWidth: 620),
       padding: const EdgeInsets.fromLTRB(14, 8, 8, 8),
       decoration: BoxDecoration(
@@ -1450,42 +1627,7 @@ class _MushafPageScreenState extends State<MushafPageScreen>
               spreadRadius: -10),
         ]),
       ),
-      child: Row(children: [
-        Icon(AppIcons.link, color: accent, size: 20),
-        const SizedBox(width: 10),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                  '${context.l10n.mkMutashabih} · '
-                  '${linkLabel(_script, m.ref)}',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: uiStyle(context,
-                      size: 13, weight: FontWeight.w700, color: paper.ink)),
-              Text(context.l10n.mtLinkBanner,
-                  maxLines: 2,
-                  style: uiStyle(context, size: 12, color: paper.sub)),
-            ],
-          ),
-        ),
-        TextButton(
-          onPressed: _endLinking,
-          child: Text(context.l10n.cancel,
-              style: uiStyle(context, size: 13.5, color: paper.sub)),
-        ),
-        FilledButton(
-          onPressed: n == 0 ? null : () => setState(() => _linking = null),
-          style: FilledButton.styleFrom(
-            backgroundColor: accent,
-            foregroundColor: paper.chrome,
-            minimumSize: const Size(0, 38),
-          ),
-          child: Text(context.l10n.mtDone(n)),
-        ),
-      ]),
+      child: row,
     );
   }
 
@@ -1496,9 +1638,25 @@ class _MushafPageScreenState extends State<MushafPageScreen>
     _marking.apply(context, WordRef(s, a, 0));
   }
 
+  /// The app takes this muṣḥaf's look while it's open ([shownMushaf]; after
+  /// the frame: the app's theme is above).
+  void _showLook() {
+    final script = _script;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _script == script) shownMushaf.value = script;
+    });
+  }
+
   @override
   void dispose() {
     if (identical(HomeLink._home, this)) HomeLink._home = null;
+    // (Another muṣḥaf screen's, if it has since set its own, stays.)
+    if (shownMushaf.value == _script) {
+      final script = _script;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (shownMushaf.value == script) shownMushaf.value = null;
+      });
+    }
     VoiceSearch.instance.removeHost(_voiceSearch);
     PackUpdates.instance.installed.removeListener(_packUpdated);
     _recitedTick.dispose();
@@ -1508,6 +1666,7 @@ class _MushafPageScreenState extends State<MushafPageScreen>
     displayRotationChanges.removeListener(_rotationChanged);
     disposeRecitationTracking();
     _doneSub?.cancel();
+    HardwareKeyboard.instance.removeHandler(_pickKeys);
     if (_spanFrom != null) {
       GestureBinding.instance.pointerRouter.removeGlobalRoute(_spanRoute);
       _spanLabel?.remove();
@@ -1830,6 +1989,7 @@ class _MushafPageScreenState extends State<MushafPageScreen>
     _original = next;
     _pageMemo.clear();
     _script = v;
+    _showLook();
     _total = MushafRepo.pageCountSync(v);
     _curSurah = MushafRepo.firstVerseOfPage(v, p).$1;
     _lastSwitch = (from: from, fromPage: fromPage, to: v, toPage: p);
@@ -2083,6 +2243,7 @@ class _MushafPageScreenState extends State<MushafPageScreen>
       // The home links a mutashābih's likenesses on its own pages.
       onLink: _startLinking,
       onExtend: _startExtending,
+      onPair: _startPairing,
       canShow: _memorizing ? _memoShows : null,
     );
   }
@@ -2351,32 +2512,249 @@ class _MushafPageScreenState extends State<MushafPageScreen>
     setState(() => _extending = null);
   }
 
-  /// Extending's banner: what to do, and Cancel.
-  Widget _extendBar(MushafPaper paper) => Container(
+  /// Extending's banner: what to do, and Cancel. With [axis], in a tool
+  /// bar's place (Hifẓ: off the page), else floating over the top.
+  Widget _extendBar(MushafPaper paper, {Axis? axis}) {
+    final vertical = axis == Axis.vertical;
+    final icon = Icon(Icons.swap_horiz, color: paper.id == 'mono' ? paper.ink : paper.acc, size: 20);
+    final text = Text(context.l10n.mkExtendHint,
+        textAlign: vertical ? TextAlign.center : null,
+        style: uiStyle(context, size: 13.5, weight: FontWeight.w600, color: paper.ink));
+    final cancel = TextButton(
+      onPressed: () => setState(() => _extending = null),
+      child: Text(context.l10n.cancel),
+    );
+    if (vertical) {
+      return Column(
         key: const ValueKey('extend-bar'),
-        constraints: const BoxConstraints(maxWidth: 620),
-        padding: const EdgeInsets.fromLTRB(14, 6, 6, 6),
-        decoration: BoxDecoration(
-          color: paper.chrome,
-          borderRadius: BorderRadius.circular(22),
-          border: Border.all(color: paper.line),
-        ),
-        child: Row(mainAxisSize: MainAxisSize.min, children: [
-          Icon(Icons.swap_horiz, color: paper.id == 'mono' ? paper.ink : paper.acc, size: 20),
-          const SizedBox(width: 10),
-          Flexible(
-            child: Text(context.l10n.mkExtendHint,
-                style: uiStyle(context, size: 13.5, weight: FontWeight.w600, color: paper.ink)),
-          ),
-          TextButton(
-            onPressed: () => setState(() => _extending = null),
-            child: Text(context.l10n.cancel),
-          ),
-        ]),
+        mainAxisSize: MainAxisSize.min,
+        children: [icon, const SizedBox(height: 6), text, const SizedBox(height: 6), cancel],
       );
+    }
+    final row = Row(mainAxisSize: MainAxisSize.min, children: [
+      icon,
+      const SizedBox(width: 10),
+      Flexible(child: text),
+      cancel,
+    ]);
+    if (axis != null) {
+      return Center(key: const ValueKey('extend-bar'), child: row);
+    }
+    return Container(
+      key: const ValueKey('extend-bar'),
+      constraints: const BoxConstraints(maxWidth: 620),
+      padding: const EdgeInsets.fromLTRB(14, 6, 6, 6),
+      decoration: BoxDecoration(
+        color: paper.chrome,
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(color: paper.line),
+      ),
+      child: row,
+    );
+  }
 
-  /// [body], with link mode's banner floating over its top.
+  // ── Ctrl and clicks (or "Pair with…"): one mark over words apart ──
+
+  /// Words picked so far, in the order picked: Ctrl held and clicks, or a
+  /// mark's paired words while [_pairing].
+  final List<WordRef> _picked = [];
+
+  /// The last word Ctrl-clicked, and where: its menu opens there.
+  MushafWord? _pickedWord;
+  Offset _pickedAt = Offset.zero;
+
+  /// Pairing words with this mark (a touch screen's "Pair with…"): taps pick
+  /// and unpick, Done keeps them.
+  Mark? _pairing;
+
+  /// Whether [w] is close enough to [near] to pair with it: the same page
+  /// or the one facing it.
+  bool _pairNear(WordRef w, WordRef near) =>
+      (_pageOfWord(w) - _pageOfWord(near)).abs() <= 1;
+
+  /// Ctrl and a click on [w]: picked (or unpicked). Letting go of Ctrl
+  /// opens the menu for them all ([_pickKeys]).
+  void _pickWord(WordRef w, MushafWord wd, Offset at) {
+    if (_picked.isEmpty) HardwareKeyboard.instance.addHandler(_pickKeys);
+    final i = _picked.indexWhere((p) => p.key == w.key);
+    if (i >= 0) {
+      _picked.removeAt(i);
+    } else if (_picked.isNotEmpty && !_pairNear(w, _picked.first)) {
+      showQToast(context, context.l10n.mkPairFar);
+      return;
+    } else if (_picked.length < Mark.maxPair) {
+      _picked.add(w);
+      _pickedWord = wd;
+      _pickedAt = at;
+    }
+    if (SettingsScope.of(context).haptics) HapticFeedback.selectionClick();
+    _marksLayer.setPreview({for (final p in _picked) p.key});
+  }
+
+  /// While picking: the modifier let go (or Enter) opens the menu, Esc
+  /// drops the picks.
+  bool _pickKeys(KeyEvent e) {
+    if (!mounted || _picked.isEmpty) {
+      HardwareKeyboard.instance.removeHandler(_pickKeys);
+      return false;
+    }
+    final k = e.logicalKey;
+    if (e is KeyDownEvent && k == LogicalKeyboardKey.escape) {
+      _endPicking();
+      _marksLayer.clearPreview();
+      return true;
+    }
+    if (e is KeyDownEvent &&
+        (k == LogicalKeyboardKey.enter || k == LogicalKeyboardKey.numpadEnter)) {
+      _finishPicking();
+      return true;
+    }
+    if (e is KeyUpEvent) {
+      final c = SettingsScope.of(context).keymap.mouseOf(MouseAction.pickWord);
+      final keys = HardwareKeyboard.instance;
+      final held = (!c.ctrl || keys.isControlPressed || keys.isMetaPressed) &&
+          (!c.shift || keys.isShiftPressed) &&
+          (!c.alt || keys.isAltPressed);
+      if ((c.ctrl || c.shift || c.alt) && !held) _finishPicking();
+    }
+    return false;
+  }
+
+  void _endPicking() {
+    HardwareKeyboard.instance.removeHandler(_pickKeys);
+    _picked.clear();
+    _pickedWord = null;
+  }
+
+  /// The picks' menu: two or more, one mark over them; one, its own menu.
+  void _finishPicking() {
+    final picks = [..._picked];
+    final wd = _pickedWord;
+    final at = _pickedAt;
+    _endPicking();
+    if (wd == null || picks.isEmpty) {
+      _marksLayer.clearPreview();
+      return;
+    }
+    if (picks.length == 1) {
+      _marksLayer.clearPreview();
+      _wordMenu(wd, at);
+      return;
+    }
+    // They stay lit till the menu goes.
+    _wordMenu(wd, at, pair: picks, onClosed: _marksLayer.clearPreview);
+  }
+
+  /// "Pair with…" on [m]: its paired words, to tap more (or tap off).
+  void _startPairing(Mark m) {
+    _stopAudio();
+    _endPicking();
+    _picked.addAll(m.also);
+    setState(() => _pairing = m);
+    _marksLayer.setPreview({for (final p in _picked) p.key});
+  }
+
+  void _pairTap(WordRef w) {
+    _lastWordTap = DateTime.now();
+    final m = _pairing;
+    if (m == null || w.isWholeAyah) return;
+    final run = m.to;
+    if (w.key == m.ref.key || (run != null && w.key > m.ref.key && w.key <= run.key)) return;
+    final i = _picked.indexWhere((p) => p.key == w.key);
+    if (i >= 0) {
+      _picked.removeAt(i);
+    } else if (!_pairNear(w, m.ref)) {
+      showQToast(context, context.l10n.mkPairFar);
+      return;
+    } else if (_picked.length < Mark.maxPair - 1) {
+      _picked.add(w);
+    }
+    if (SettingsScope.of(context).haptics) HapticFeedback.selectionClick();
+    _marksLayer.setPreview({for (final p in _picked) p.key});
+    setState(() {});
+  }
+
+  /// Leaves "Pair with…": with [keep], the words picked are the mark's.
+  void _endPairing({required bool keep}) {
+    final m = _pairing;
+    final store = MarksScope.maybeOf(context);
+    if (keep && m != null && store != null) {
+      _marking.recordOp(store.setPair(m, [..._picked]));
+    }
+    _picked.clear();
+    _marksLayer.clearPreview();
+    setState(() => _pairing = null);
+  }
+
+  /// Pairing's banner: what to do, Cancel and Done. With [axis], in a tool
+  /// bar's place (Hifẓ: off the page), else floating over the top.
+  Widget _pairBar(MushafPaper paper, {Axis? axis}) {
+    final vertical = axis == Axis.vertical;
+    final accent = paper.id == 'mono' ? paper.ink : paper.acc;
+    final icon = Icon(AppIcons.link, color: accent, size: 20);
+    final text = Text(context.l10n.mkPairHint(_picked.length + 1),
+        textAlign: vertical ? TextAlign.center : null,
+        style: uiStyle(context, size: 13.5, weight: FontWeight.w600, color: paper.ink));
+    final cancel = TextButton(
+      key: const ValueKey('pair-cancel'),
+      onPressed: () => _endPairing(keep: false),
+      child: Text(context.l10n.cancel),
+    );
+    final done = FilledButton(
+      key: const ValueKey('pair-done'),
+      onPressed: () => _endPairing(keep: true),
+      style: FilledButton.styleFrom(
+        backgroundColor: accent,
+        foregroundColor: paper.chrome,
+        minimumSize: const Size(0, 38),
+      ),
+      child: Text(context.l10n.rvDone),
+    );
+    if (vertical) {
+      return Column(
+        key: const ValueKey('pair-bar'),
+        mainAxisSize: MainAxisSize.min,
+        children: [icon, const SizedBox(height: 6), text, const SizedBox(height: 6), cancel, done],
+      );
+    }
+    final row = Row(mainAxisSize: MainAxisSize.min, children: [
+      icon,
+      const SizedBox(width: 10),
+      Flexible(child: text),
+      cancel,
+      done,
+    ]);
+    if (axis != null) {
+      return Center(key: const ValueKey('pair-bar'), child: row);
+    }
+    return Container(
+      key: const ValueKey('pair-bar'),
+      constraints: const BoxConstraints(maxWidth: 620),
+      padding: const EdgeInsets.fromLTRB(14, 6, 6, 6),
+      decoration: BoxDecoration(
+        color: paper.chrome,
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(color: paper.line),
+      ),
+      child: row,
+    );
+  }
+
+  /// [body], with link mode's banner floating over its top. (Hifẓ has
+  /// them in its bar's place, off the page: see _hifzToolBar.)
   Widget _withLinkBar(MushafPaper paper, Widget body) {
+    if (widget.home) return body;
+    if (_pairing != null) {
+      return Stack(children: [
+        body,
+        Positioned(
+          top: MediaQuery.paddingOf(context).top + 10,
+          left: 12,
+          right: 12,
+          child: Center(child: _pairBar(paper)),
+        ),
+      ]);
+    }
     if (_extending != null) {
       return Stack(children: [
         body,
@@ -2475,10 +2853,24 @@ class _MushafPageScreenState extends State<MushafPageScreen>
       // Holding a ۝: the whole āyah's sheet, to mark it (memorizing: once
       // it shows).
       ..onLongPressVerse = _memorizing ? _memoHold : _showWord;
-    final plain = _memorizing || _linking != null || _exportPick != null || _extending != null;
+    final plain = _memorizing ||
+        _linking != null ||
+        _exportPick != null ||
+        _extending != null ||
+        _pairing != null;
     _handlers.onMouseWord = plain
         ? null
         : (wd, buttons, at) {
+            // Ctrl and clicks (desktop): words picked, one mark over them
+            // as Ctrl is let go.
+            if (!wd.isMarker &&
+                useDesktop(context) &&
+                s.keymap.mouseActionFor(buttons) == MouseAction.pickWord &&
+                MarksScope.maybeOf(context) != null) {
+              _pickWord(WordRef.fromGlobal(wd.ayah, wd.wordIdx), wd, at);
+              _lastWordTap = DateTime.now();
+              return true;
+            }
             // Shift and a drag (desktop): one mark over every word to where
             // it's let go — a click alone steps the word's mark as ever.
             if (!wd.isMarker &&
@@ -2559,6 +2951,15 @@ class _MushafPageScreenState extends State<MushafPageScreen>
         ..onTapVerse = ((_) {})
         ..onLongPressVerse = ((_) {});
     }
+    // Pairing: a tap picks a word (or unpicks it).
+    if (_pairing != null) {
+      WordRef word(MushafWord wd) => WordRef.fromGlobal(wd.ayah, wd.wordIdx);
+      _handlers
+        ..onTapWord = ((wd) => wd.isMarker ? null : _pairTap(word(wd)))
+        ..onLongPressWord = ((wd) => wd.isMarker ? null : _pairTap(word(wd)))
+        ..onTapVerse = ((_) {})
+        ..onLongPressVerse = ((_) {});
+    }
     // Link mode: words and ۝ link (or unlink) whatever else is on.
     if (_linking != null) {
       WordRef word(MushafWord wd) => WordRef.fromGlobal(wd.ayah, wd.wordIdx);
@@ -2585,10 +2986,18 @@ class _MushafPageScreenState extends State<MushafPageScreen>
     final markPal = markPaletteForPaper(paper);
     // Only the page holding the focused word gets it: the others' lines
     // keep their cached look.
-    final f = _focus;
-    final focus = f != null && !_memorizing && _pageOfWord(f) == page
-        ? f.key
-        : -1;
+    // A mark over several words: on each page it reaches.
+    // Its paired words: on the pages they're on.
+    final f = _focus, ft = _focusTo;
+    final onPage = f != null &&
+        !_memorizing &&
+        ((ft == null
+                ? _pageOfWord(f) == page
+                : _pageOfWord(f) <= page && page <= _pageOfWord(ft)) ||
+            _focusAlso.any((w) => _pageOfWord(w) == page));
+    final focus = onPage ? f.key : -1;
+    final focusTo = onPage && ft != null ? ft.key : -1;
+    final focusAlso = onPage ? [for (final w in _focusAlso) w.key] : const <int>[];
     final hideFrom = _memo?.hideFromOn(page) ?? -1;
     final tajwid = s.mushafTajwid ? tajwidColorsForDark(paper.dark) : null;
     // The spine's shade: the desktop's own spread; the Hifẓ home's pages lie
@@ -2610,6 +3019,8 @@ class _MushafPageScreenState extends State<MushafPageScreen>
       tajwid,
       compact,
       focus,
+      focusTo,
+      focusAlso.join(','),
       hideFrom,
       shade,
       topLine,
@@ -2647,6 +3058,8 @@ class _MushafPageScreenState extends State<MushafPageScreen>
       tajwid: tajwid,
       compact: compact,
       focus: focus,
+      focusTo: focusTo,
+      focusAlso: focusAlso,
       hideFrom: hideFrom,
       topLine: topLine,
       original: _original,
@@ -3614,6 +4027,21 @@ class _MushafPageScreenState extends State<MushafPageScreen>
         if (hit(KeyAction.reviewRepeat)) return did(() => _repeatReviewed(verse: false));
         if (hit(KeyAction.reviewRepeatVerse)) return did(() => _repeatReviewed(verse: true));
         if (hit(KeyAction.reviewFix)) return did(r.markFixed);
+        final cur = r.current;
+        final store = MarksScope.maybeOf(context);
+        if (cur != null && store != null && !cur.type.isFluency) {
+          if (hit(KeyAction.repCount)) {
+            return did(() => countRep(store, cur, s,
+                onTarget: () {
+                  if (r.hasNext) r.next();
+                },
+                stillOn: () => mounted && _review?.current?.id == cur.id));
+          }
+          if (hit(KeyAction.repLess)) return did(() => uncountRep(store, cur));
+          if (hit(KeyAction.repReset) && canCountReps(store, cur)) {
+            return did(() => store.resetRepsToday(cur));
+          }
+        }
         if (hit(KeyAction.undo)) return did(r.undo);
         if (hit(KeyAction.leave)) return did(_endReview);
       }
@@ -3644,6 +4072,28 @@ class _MushafPageScreenState extends State<MushafPageScreen>
         }
         if (hit(KeyAction.leave)) return did(_toggleMarking);
       }
+      if (MarksScope.maybeOf(context) != null && widget.reader == null) {
+        if (hit(KeyAction.showMarks)) return did(() => s.update(() => s.showMarks = !s.showMarks));
+        if (!_reviewing && !_memorizing) {
+          if (hit(KeyAction.nextMark)) return did(() => _stepMarks(1));
+          if (hit(KeyAction.prevMark)) return did(() => _stepMarks(-1));
+        }
+      }
+      if (!_memorizing && !_reviewing) {
+        if (hit(KeyAction.nextMushaf)) return did(() => _stepMushaf(1));
+        for (final (i, a) in const [
+          KeyAction.mushaf1,
+          KeyAction.mushaf2,
+          KeyAction.mushaf3,
+          KeyAction.mushaf4,
+          KeyAction.mushaf5,
+          KeyAction.mushaf6,
+        ].indexed) {
+          if (hit(a)) return did(() => _mushafKey(i));
+        }
+      }
+      if (hit(KeyAction.nextPaper)) return did(() => _stepPaper(s));
+      if (hit(KeyAction.tajwid)) return did(() => _toggleTajwid(s));
       if (hit(KeyAction.markMode) && MarksScope.maybeOf(context) != null) {
         return did(_toggleMarking);
       }
@@ -3676,6 +4126,8 @@ class _MushafPageScreenState extends State<MushafPageScreen>
           );
         }
         if (hit(KeyAction.export)) return did(_hifzExport);
+        if (hit(KeyAction.bookmarks)) return did(() => _hifzIndex(Division.surah, bookmarks: true));
+        if (hit(KeyAction.goToJuz)) return did(() => _hifzIndex(Division.juz, focusField: true));
       }
       if (hit(KeyAction.shortcuts)) return did(() => showKeyboardSheet(context));
     }
@@ -3683,6 +4135,13 @@ class _MushafPageScreenState extends State<MushafPageScreen>
     if (hit(KeyAction.prevPage)) return did(() => _turn(-1));
     if (down && hit(KeyAction.playPause)) return did(_togglePlay);
     if (down && hit(KeyAction.leave)) {
+      // A mark J or K went to: out of focus.
+      if (_focus != null && !_reviewing) {
+        return did(() => setState(() {
+              _focus = _focusTo = null;
+              _focusAlso = const [];
+            }));
+      }
       if (!_chrome) return did(() => _setChrome(true));
       if (DesktopWindow.fullscreen) return did(DesktopWindow.leaveFullscreen);
     }
@@ -4744,8 +5203,12 @@ class _MushafPageView extends StatelessWidget {
   /// The phone's two-page spread: thinner padding, page number in the head.
   final bool compact;
 
-  /// The word in focus on this page ([WordRef.key]), or -1.
-  final int focus;
+  /// The word in focus on this page ([WordRef.key]), or -1; a mark over
+  /// several words, to [focusTo] ([MushafLineSpec.inFocus]).
+  final int focus, focusTo;
+
+  /// The words paired with the mark in focus, apart from it.
+  final List<int> focusAlso;
 
   /// Memorize: the first hidden token on this page, or -1.
   final int hideFrom;
@@ -4791,6 +5254,8 @@ class _MushafPageView extends StatelessWidget {
     this.tajwid,
     this.compact = false,
     this.focus = -1,
+    this.focusTo = -1,
+    this.focusAlso = const [],
     this.hideFrom = -1,
     this.topLine,
     this.original,
@@ -5210,6 +5675,8 @@ class _MushafPageView extends StatelessWidget {
           reciting: reciting,
           markPal: markPal,
           focus: focus,
+          focusTo: focusTo,
+          focusAlso: focusAlso,
           hideFrom: hideFrom,
           fitWidth: wideLayout,
           classicCircle: classicCircle,
@@ -5546,6 +6013,8 @@ class _MushafPageView extends StatelessWidget {
         markPal: markPal,
         tajwid: tajwid,
         focus: inert ? -1 : focus,
+        focusTo: inert ? -1 : focusTo,
+        focusAlso: inert ? const [] : focusAlso,
         hideFrom: inert ? -1 : hideFrom,
         justify: justify,
         ornament: marker.color,

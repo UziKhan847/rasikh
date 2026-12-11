@@ -24,7 +24,7 @@ String bookFileFor(MarksStore store, String bookId, {Set<String>? markIds}) {
         for (final m in (book['marks'] as List? ?? const []))
           if (markIds.contains((m as Map)['id'])) m
       ];
-      for (final k in const ['fixes', 'comments', 'links']) {
+      for (final k in const ['fixes', 'comments', 'links', 'reps']) {
         book[k] = [
           for (final r in (book[k] as List? ?? const []))
             if (markIds.contains((r as Map)['mark'])) r
@@ -145,7 +145,26 @@ pw.Widget qrWidget(List<List<bool>> squares, {double module = kQrModule}) {
 List<String> readQrCodes(Uint8List photo) {
   final image = img.decodeImage(photo);
   if (image == null) return const [];
-  final upright = img.bakeOrientation(image);
+  return _readQrCodesIn(img.bakeOrientation(image));
+}
+
+/// The same for a page drawn from a PDF: its width, height and RGBA bytes.
+List<String> readQrCodesRgba((int, int, Uint8List) page) {
+  final (w, h, rgba) = page;
+  return _readQrCodesIn(
+      img.Image.fromBytes(width: w, height: h, bytes: rgba.buffer, numChannels: 4));
+}
+
+/// Whether [bytes] are a picture (PNG, JPEG or WebP) rather than a file of
+/// marks.
+bool isPicture(Uint8List b) =>
+    (b.length > 8 && b[0] == 0x89 && b[1] == 0x50 && b[2] == 0x4E && b[3] == 0x47) ||
+    (b.length > 3 && b[0] == 0xFF && b[1] == 0xD8 && b[2] == 0xFF) ||
+    (b.length > 12 &&
+        latin1.decode(b.sublist(0, 4)) == 'RIFF' &&
+        latin1.decode(b.sublist(8, 12)) == 'WEBP');
+
+List<String> _readQrCodesIn(img.Image upright) {
   final found = <String>{};
   String? read(img.Image im) {
     final rgba = im.convert(numChannels: 4).getBytes(order: img.ChannelOrder.abgr);

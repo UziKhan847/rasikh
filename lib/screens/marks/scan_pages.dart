@@ -140,6 +140,7 @@ List<Map<String, dynamic>> scannedBooks(MarksStore store, Map<String, Map<int, P
           bookId: id,
           ref: m.ref,
           to: m.to,
+          also: [...m.also],
           type: m.type,
           comment: m.comment,
           authorId: store.authorId,

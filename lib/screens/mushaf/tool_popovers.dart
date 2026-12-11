@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../core/edition_theme.dart';
 import '../../core/l10n.dart';
 import '../../core/settings.dart';
 import '../../core/theme.dart';
@@ -112,8 +113,9 @@ void showThemePopover(BuildContext context,
           value: s.isMonochrome,
           onChanged: (v) => set(() => s.setMonochrome(v)),
         ),
-        // The page and its ornaments, each chosen on its own.
-        if (s.theme == AppTheme.light) ...[
+        // The page and its ornaments, each chosen on its own (unless the
+        // muṣḥaf has its own look: it says so).
+        if (s.theme == AppTheme.light && editionLookOf(s, script) != EditionLook.indoPak) ...[
           popoverLabel(pop, l.pageColour),
           Wrap(spacing: 10, runSpacing: 8, children: [
             for (final id in const ['white', 'cream', 'madani'])
@@ -124,7 +126,14 @@ void showThemePopover(BuildContext context,
               ),
           ]),
         ],
-        if (!mushafPaperOf(s, script).mono) ...[
+        if (editionLookOf(s, script) != null)
+          Padding(
+            key: const ValueKey('style-set-by-mushaf'),
+            padding: const EdgeInsets.fromLTRB(4, 12, 4, 0),
+            child: Text(l.styleSetByMushaf,
+                style: uiStyle(pop, size: 12.5, color: pal(pop).ink2)),
+          )
+        else if (!mushafPaperOf(s, script).mono) ...[
           popoverLabel(pop, l.ornamentColour),
           Wrap(spacing: 10, runSpacing: 8, children: [
             for (final id in kOrnamentSeeds.keys)

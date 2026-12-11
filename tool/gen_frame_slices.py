@@ -12,7 +12,7 @@ that joins onto itself most smoothly, and the run fails if none does.
 import numpy as np
 from PIL import Image
 
-SRC = 'design_handoff_qiraah_flutter/flutter/assets/ornaments/'
+SRC = 'docs/design_handoff/flutter/assets/ornaments/'
 OUT = 'assets/ornaments/'
 # Each group is one frame in three colourings: the slices are found on the
 # first and used for all.

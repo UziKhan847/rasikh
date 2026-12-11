@@ -45,10 +45,20 @@ Future<void> showMushafIndex(
   bool bookmarks = false,
   ValueListenable<String>? voiceQuery,
 }) async {
+  // A phone on its side, with marks to search by: wider, for the marks
+  // beside the index (MushafIndex lays them side by side).
+  final store = MarksScope.maybeOf(context);
+  final wide = MushafIndex.sideBySide(MediaQuery.sizeOf(context)) &&
+      onStart == null &&
+      store != null &&
+      store.ready &&
+      store.activeBook != null;
   final pick = await showAdaptiveSheet<_Pick>(
     context,
     waitForExit: true,
     fromLeft: fromLeft,
+    sideWidth: wide ? 760 : 440,
+    sideFraction: wide ? .78 : .45,
     builder: (sheet) => FractionallySizedBox(
       heightFactor: AdaptiveSheet.isSide(sheet) ? 1 : .9,
       child: MushafIndex(
@@ -126,6 +136,10 @@ class MushafIndex extends StatefulWidget {
 
   /// Picking where memorizing starts: an entry's first word's token.
   final ValueChanged<int>? onStart;
+  /// A window low and wide (a phone on its side): the search and the marks
+  /// in a column beside the index, which takes the whole height.
+  static bool sideBySide(Size s) => s.width > s.height && s.height < 500 && s.width >= 600;
+
   const MushafIndex({
     super.key,
     required this.script,
@@ -504,14 +518,7 @@ class _MushafIndexState extends State<MushafIndex>
         final p = pal(context);
         final mp = markPaletteFor(p,
             mono: SettingsScope.of(context).appTheme == 'mono');
-        return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          if (widget.onStart != null)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-              child: Text(context.l10n.mzStartFrom,
-                  style: displayStyle(context, size: 22)),
-            ),
-          Padding(
+        final search = Padding(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
             child: Row(children: [
               Expanded(
@@ -531,68 +538,99 @@ class _MushafIndexState extends State<MushafIndex>
               const SizedBox(width: 10),
               QPrimaryButton(context.l10n.go, onTap: _go),
             ]),
-          ),
-          if (book != null && widget.onStart == null) _markFilters(context, mp),
+          );
+        final filters = book != null && widget.onStart == null;
+        // The tabs and their lists, or what's found.
+        final index = <Widget>[
           if (_searching)
             Expanded(child: _results(context, store, book?.id, mp))
           else ...[
-          // Wider than the sheet on a phone: it fades at the end it scrolls
-          // to, and a mouse can drag it too.
-          ShaderMask(
-            blendMode: BlendMode.dstIn,
-            shaderCallback: (r) => LinearGradient(
-              begin: AlignmentDirectional.centerStart.resolve(Directionality.of(context)),
-              end: AlignmentDirectional.centerEnd.resolve(Directionality.of(context)),
-              colors: const [Colors.black, Colors.black, Colors.transparent],
-              stops: [0, 1 - 28 / r.width.clamp(28, double.infinity), 1],
-            ).createShader(r),
-            child: ScrollConfiguration(
-              behavior: ScrollConfiguration.of(context).copyWith(dragDevices: {
-                PointerDeviceKind.touch,
-                PointerDeviceKind.mouse,
-                PointerDeviceKind.trackpad,
-                PointerDeviceKind.stylus,
-              }),
-              child: TabBar(
-            controller: _tab,
-            isScrollable: true,
-            tabAlignment: TabAlignment.start,
-            labelPadding: const EdgeInsets.symmetric(horizontal: 12),
-            // Room past the last tab, under the fade.
-            padding: const EdgeInsetsDirectional.only(end: 24),
-            tabs: [
-              for (final d in _tabs)
-                d == Division.page
-                    // Held (or right-clicked): a grid or a list.
-                    ? Tab(
-                        child: Builder(
-                          builder: (tab) => GestureDetector(
-                            behavior: HitTestBehavior.opaque,
-                            onLongPress: () => _pagesView(tab),
-                            onSecondaryTap: () => _pagesView(tab),
-                            child: Text(_tabLabel(d), key: const ValueKey('pages-tab')),
-                          ),
-                        ),
-                      )
-                    : Tab(text: _tabLabel(d)),
-              if (_withBookmarks) Tab(text: context.l10n.bookmarksTab),
-            ],
-          ),
-            ),
-          ),
-          Expanded(
-            child: TabBarView(
+            // Wider than the sheet on a phone: it fades at the end it scrolls
+            // to, and a mouse can drag it too.
+            ShaderMask(
+              blendMode: BlendMode.dstIn,
+              shaderCallback: (r) => LinearGradient(
+                begin: AlignmentDirectional.centerStart.resolve(Directionality.of(context)),
+                end: AlignmentDirectional.centerEnd.resolve(Directionality.of(context)),
+                colors: const [Colors.black, Colors.black, Colors.transparent],
+                stops: [0, 1 - 28 / r.width.clamp(28, double.infinity), 1],
+              ).createShader(r),
+              child: ScrollConfiguration(
+                behavior: ScrollConfiguration.of(context).copyWith(dragDevices: {
+                  PointerDeviceKind.touch,
+                  PointerDeviceKind.mouse,
+                  PointerDeviceKind.trackpad,
+                  PointerDeviceKind.stylus,
+                }),
+                child: TabBar(
               controller: _tab,
-              children: [
+              isScrollable: true,
+              tabAlignment: TabAlignment.start,
+              labelPadding: const EdgeInsets.symmetric(horizontal: 12),
+              // Room past the last tab, under the fade.
+              padding: const EdgeInsetsDirectional.only(end: 24),
+              tabs: [
                 for (final d in _tabs)
-                  d == Division.page && !SettingsScope.of(context).indexPagesList
-                      ? _pageGrid(context, counts, mp)
-                      : _list(context, d, counts, mp, store, book?.id),
-                if (_withBookmarks) Builder(builder: _bookmarks),
+                  d == Division.page
+                      // Held (or right-clicked): a grid or a list.
+                      ? Tab(
+                          child: Builder(
+                            builder: (tab) => GestureDetector(
+                              behavior: HitTestBehavior.opaque,
+                              onLongPress: () => _pagesView(tab),
+                              onSecondaryTap: () => _pagesView(tab),
+                              child: Text(_tabLabel(d), key: const ValueKey('pages-tab')),
+                            ),
+                          ),
+                        )
+                      : Tab(text: _tabLabel(d)),
+                if (_withBookmarks) Tab(text: context.l10n.bookmarksTab),
               ],
             ),
-          ),
+              ),
+            ),
+            Expanded(
+              child: TabBarView(
+                controller: _tab,
+                children: [
+                  for (final d in _tabs)
+                    d == Division.page && !SettingsScope.of(context).indexPagesList
+                        ? _pageGrid(context, counts, mp)
+                        : _list(context, d, counts, mp, store, book?.id),
+                  if (_withBookmarks) Builder(builder: _bookmarks),
+                ],
+              ),
+            ),
           ],
+        ];
+        final title = widget.onStart == null
+            ? null
+            : Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                child: Text(context.l10n.mzStartFrom, style: displayStyle(context, size: 22)),
+              );
+        if (filters && MushafIndex.sideBySide(MediaQuery.sizeOf(context))) {
+          return Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            SizedBox(
+              width: 290,
+              child: SingleChildScrollView(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  search,
+                  _markFilters(context, mp),
+                ]),
+              ),
+            ),
+            VerticalDivider(width: 1, color: p.line),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: index),
+            ),
+          ]);
+        }
+        return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          ?title,
+          search,
+          if (filters) _markFilters(context, mp),
+          ...index,
         ]);
       },
     );

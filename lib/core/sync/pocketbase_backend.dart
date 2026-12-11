@@ -244,12 +244,30 @@ class PocketBaseSyncBackend implements SyncBackend {
   // ── sharing (routes in server/pb_hooks/hifz.pb.js) ──
 
   @override
-  Future<Invite> createInvite(String bookId, BookRole role) => _call(() async {
+  Future<Invite> createInvite(String bookId, BookRole role,
+          {ShareLength length = const ShareLength.forever()}) =>
+      _call(() async {
         final res = await _pb.send<Map<String, dynamic>>('/api/hifz/invites',
-            method: 'POST', body: {'book': bookId, 'role': role.code});
-        return Invite(res['code'] as String, role,
+            method: 'POST',
+            body: {
+              'book': bookId,
+              'role': role.code,
+              if (length.until != null) 'until': length.until!.toUtc().toIso8601String(),
+              if (length.days > 0) 'days': length.days,
+            });
+        // (A server from before share ends says nothing of them.)
+        final until = DateTime.tryParse(res['until'] as String? ?? '');
+        final days = (res['days'] as num?)?.toInt() ?? 0;
+        return Invite(
+            res['code'] as String,
+            role,
             DateTime.tryParse(res['expires'] as String? ?? '') ??
-                DateTime.now().add(const Duration(days: 7)));
+                DateTime.now().add(const Duration(days: 7)),
+            length: until != null
+                ? ShareLength.until(until.toLocal())
+                : days > 0
+                    ? ShareLength.days(days)
+                    : const ShareLength.forever());
       });
 
   @override
@@ -272,6 +290,7 @@ class PocketBaseSyncBackend implements SyncBackend {
               username: m['username'] as String? ?? '',
               displayName: m['displayName'] as String? ?? '',
               role: BookRole.fromCode(m['role'] as String?),
+              until: DateTime.tryParse(m['until'] as String? ?? '')?.toLocal(),
             )
         ];
       });
@@ -280,6 +299,12 @@ class PocketBaseSyncBackend implements SyncBackend {
   Future<void> removeMember(String bookId, String userId) => _call(() =>
       _pb.send('/api/hifz/books/${Uri.encodeComponent(bookId)}/remove',
           method: 'POST', body: {'user': userId}));
+
+  @override
+  Future<void> setMemberEnd(String bookId, String userId, DateTime? until) => _call(() =>
+      _pb.send('/api/hifz/books/${Uri.encodeComponent(bookId)}/term',
+          method: 'POST',
+          body: {'user': userId, 'until': until?.toUtc().toIso8601String()}));
 
   @override
   Future<void> leaveBook(String bookId) => _call(() => _pb.send(

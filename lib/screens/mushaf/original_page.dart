@@ -30,6 +30,12 @@ class OriginalPageSpec {
   final MarkPalette? markPal;
   final int focus, hideFrom;
 
+  /// A mark over several words: its last ([MushafLineSpec.inFocus]).
+  final int focusTo;
+
+  /// Its words paired with it, apart from it ([MushafLineSpec.inFocus]).
+  final List<int> focusAlso;
+
   /// Laid out to the full width: as tall as that makes it (the page scrolls).
   final bool fitWidth;
 
@@ -62,6 +68,8 @@ class OriginalPageSpec {
     this.reciting = false,
     this.markPal,
     this.focus = -1,
+    this.focusTo = -1,
+    this.focusAlso = const [],
     this.hideFrom = -1,
     this.fitWidth = false,
     this.classicCircle = false,
@@ -85,6 +93,8 @@ class OriginalPageSpec {
       other.reciting == reciting &&
       other.markPal == markPal &&
       other.focus == focus &&
+      other.focusTo == focusTo &&
+      listEquals(other.focusAlso, focusAlso) &&
       other.hideFrom == hideFrom &&
       other.fitWidth == fitWidth &&
       other.classicCircle == classicCircle &&
@@ -94,7 +104,8 @@ class OriginalPageSpec {
 
   @override
   int get hashCode => Object.hash(atlas, page, ink, ornament, accent, strongBg, verseBg, playAyah,
-      playWord, reciting, markPal, focus, hideFrom, fitWidth, classicCircle,
+      playWord, reciting, markPal, focus, focusTo, Object.hashAll(focusAlso), hideFrom, fitWidth,
+      classicCircle,
       tajwid == null ? null : Object.hashAll(tajwid!), paper, margins);
 }
 
@@ -288,6 +299,7 @@ class RenderOriginalPage extends RenderBox implements MouseTrackerAnnotation {
     for (var i = 0; i < m; i++) {
       b
         ..[i * 4] = d.sharedScale[i]
+        ..[i * 4 + 1] = d.sharedSin[i]
         ..[i * 4 + 2] = d.sharedX[i]
         ..[i * 4 + 3] = d.sharedY[i] + _lineShift(d.sharedRow[i]);
     }
@@ -450,7 +462,9 @@ class RenderOriginalPage extends RenderBox implements MouseTrackerAnnotation {
       final key = WordRef.fromGlobal(w.ayah, w.isMarker ? -1 : w.wordIdx).key;
       final st = MushafLineSpec.tokenState(w, s.playAyah, s.playWord, s.reciting);
       final mv = marks[key];
-      final over = st == 1 || key == s.focus ? s.strongBg : (st == 2 ? s.verseBg : null);
+      final over = st == 1 || MushafLineSpec.inFocus(key, s.focus, s.focusTo, s.focusAlso)
+          ? s.strongBg
+          : (st == 2 ? s.verseBg : null);
       final bg = over ?? (mv?.open == null || mp == null ? null : mp.tintOf(mv!.open!));
       if (bg != null) {
         canvas.drawRect(tokenRect(t)!.shift(offset), Paint()..color = bg);
@@ -526,17 +540,30 @@ class RenderOriginalPage extends RenderBox implements MouseTrackerAnnotation {
   void _paintFocus(Canvas canvas, Offset o, double fs) {
     final f = _spec.focus;
     if (f < 0) return;
-    final ref = WordRef.fromKey(f);
-    final t = MushafRepo.tokenOf(_spec.atlas.script, ref.globalAyah, ref.word0);
-    final r = tokenRect(t);
-    if (r == null) return;
     final w = (fs * .07).clamp(1.5, 3.0);
-    canvas.drawRRect(
-        RRect.fromRectAndRadius(r.shift(o).inflate(w), Radius.circular(fs * .25)),
-        Paint()
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = w
-          ..color = _spec.accent);
+    final paint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = w
+      ..color = _spec.accent;
+    void outline(int t) {
+      final r = tokenRect(t);
+      if (r == null) return;
+      canvas.drawRRect(
+          RRect.fromRectAndRadius(r.shift(o).inflate(w), Radius.circular(fs * .25)), paint);
+    }
+
+    if (_spec.focusTo <= f && _spec.focusAlso.isEmpty) {
+      final ref = WordRef.fromKey(f);
+      return outline(MushafRepo.tokenOf(_spec.atlas.script, ref.globalAyah, ref.word0));
+    }
+    // A mark over several words: each of them on this page.
+    final d = _data;
+    for (final t in d.order) {
+      final wd = _wordAt(t);
+      if (wd == null || (_spec.hideFrom >= 0 && t >= _spec.hideFrom)) continue;
+      final key = WordRef.fromGlobal(wd.ayah, wd.isMarker ? -1 : wd.wordIdx).key;
+      if (MushafLineSpec.inFocus(key, f, _spec.focusTo, _spec.focusAlso)) outline(t);
+    }
   }
 
   void _paintFluency(Canvas canvas, Offset o, OriginalPageData d, double fs) {

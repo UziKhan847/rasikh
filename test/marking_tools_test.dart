@@ -246,9 +246,11 @@ void main() {
       expect(wordLetters('رَبِّ'), ['ر', 'ب'], reason: 'its shaddah a sign');
     });
 
-    Future<Future<String?>> open(WidgetTester tester, {WordRef? word, MarkType? type}) async {
-      tester.view.physicalSize = const Size(390, 800);
+    Future<Future<String?>> open(WidgetTester tester,
+        {WordRef? word, MarkType? type, Size size = const Size(390, 800), double keyboard = 0}) async {
+      tester.view.physicalSize = size;
       tester.view.devicePixelRatio = 1;
+      tester.view.viewInsets = FakeViewPadding(bottom: keyboard);
       addTearDown(tester.view.reset);
       SharedPreferences.setMockInitialValues({});
       final s = AppSettings();
@@ -293,6 +295,23 @@ void main() {
       await tester.tap(find.text('Save'));
       await tester.pumpAndSettle();
       expect(await result, contains('kasrah'));
+    });
+
+    testWidgets('a phone on its side, its keyboard up: the field and the buttons apart, '
+        'nothing cut off', (tester) async {
+      final result = await open(tester,
+          word: const WordRef(2, 25, 3), type: MarkType.mistake, size: const Size(892, 412), keyboard: 190);
+      expect(tester.takeException(), isNull, reason: 'no overflow');
+      final field = tester.getRect(find.byType(TextField));
+      final save = tester.getRect(find.text('Save'));
+      final dialog = tester.getRect(find.descendant(of: find.byType(Dialog), matching: find.byType(Material)).first);
+      expect(save.top, greaterThanOrEqualTo(field.bottom), reason: 'the buttons under the field');
+      expect(field.bottom, lessThanOrEqualTo(dialog.bottom));
+      expect(dialog.bottom, lessThanOrEqualTo(412 - 190));
+      await tester.enterText(find.byType(TextField), 'و');
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+      expect(await result, 'و');
     });
 
     testWidgets('a tajwīd mark\'s comment starts with tajwīd\'s terms; a whole āyah has '

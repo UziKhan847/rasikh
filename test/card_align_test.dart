@@ -4,7 +4,7 @@ import 'package:rasikh/core/marks/word_ref.dart';
 import 'package:rasikh/data/mushaf.dart';
 import 'package:rasikh/data/quran.dart';
 
-/// card_align.g.dart (from tools/marks/gen_card_align.py) must agree with the
+/// card_align.g.dart (from tool/marks/gen_card_align.py) must agree with the
 /// app's own tokenizer and the muṣḥaf data: a mark made in the card reader
 /// lands on the right muṣḥaf word and vice versa.
 void main() {

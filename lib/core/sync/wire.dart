@@ -6,7 +6,7 @@ import '../marks/word_ref.dart';
 /// collections in server/pb_migrations. Optional ints travel as -1 (a
 /// PocketBase number field can't be null), optional ids as ''.
 abstract final class Wire {
-  static const collections = MarkKinds.all; // sessions, marks, mark_fixes, mark_comments, mark_links
+  static const collections = MarkKinds.all; // sessions, marks, mark_fixes, mark_comments, mark_links, mark_reps
 
   static String? _id(Object? v) => v is String && v.isNotEmpty ? v : null;
   static int _int(Object? v) => (v as num?)?.toInt() ?? 0;
@@ -36,6 +36,7 @@ abstract final class Wire {
         'owner': ownerId,
         'made_at': b.createdAt,
         'word_scheme': wordScheme,
+        'mushaf': b.mushaf ?? '',
       };
 
   /// [me] decides this device's role in the book.
@@ -54,6 +55,7 @@ abstract final class Wire {
       createdAt: _int(w['made_at']),
       ownerAccountId: owner,
       myRole: role,
+      mushaf: switch (w['mushaf']) { final String m when m.isNotEmpty => m, _ => null },
       synced: true,
       clientUpdated: 0,
     ).._readSyncBook(w);
@@ -67,6 +69,7 @@ abstract final class Wire {
         MarkKinds.mark => _mark(r as Mark),
         MarkKinds.fix => _fix(r as MarkFix),
         MarkKinds.link => _link(r as MarkLink),
+        MarkKinds.rep => _rep(r as MarkRep),
         _ => _comment(r as MarkComment),
       };
 
@@ -76,6 +79,7 @@ abstract final class Wire {
         MarkKinds.mark => _markFrom(w),
         MarkKinds.fix => _fixFrom(w),
         MarkKinds.link => _linkFrom(w),
+        MarkKinds.rep => _repFrom(w),
         _ => _commentFrom(w),
       };
 
@@ -88,6 +92,7 @@ abstract final class Wire {
       MarkKinds.mark => ChangeSet(marks: recs.cast<Mark>()),
       MarkKinds.fix => ChangeSet(fixes: recs.cast<MarkFix>()),
       MarkKinds.link => ChangeSet(links: recs.cast<MarkLink>()),
+      MarkKinds.rep => ChangeSet(reps: recs.cast<MarkRep>()),
       _ => ChangeSet(comments: recs.cast<MarkComment>()),
     };
   }
@@ -133,6 +138,8 @@ abstract final class Wire {
         'to_surah': m.to?.surah ?? 0,
         'to_ayah': m.to?.ayah ?? 0,
         'to_word': m.to?.word ?? 0,
+        // Words paired with it, apart from it ("s:a:w,…"; empty: none).
+        'also': encodeAlso(m.also),
         'type': m.type.code,
         'comment': m.comment,
         'author': m.authorId,
@@ -148,6 +155,7 @@ abstract final class Wire {
         to: _int(w['to_surah']) <= 0
             ? null
             : WordRef(_int(w['to_surah']), _int(w['to_ayah']), _int(w['to_word'])),
+        also: decodeAlso(w['also'] as String?),
         type: MarkType.fromCode(w['type'] as String?),
         comment: w['comment'] as String? ?? '',
         authorId: w['author'] as String? ?? '',
@@ -195,6 +203,25 @@ abstract final class Wire {
         ref: WordRef(_int(w['surah']), _int(w['ayah']), _int(w['word'])),
         authorId: w['author'] as String? ?? '',
         createdAt: _int(w['made_at']),
+        clientUpdated: 0,
+      ).._readSyncRec(w);
+
+  static Map<String, dynamic> _rep(MarkRep r) => {
+        ..._sync(r),
+        'book': r.bookId,
+        'mark': r.markId,
+        'day': r.day,
+        'count': r.count,
+        'author': r.authorId,
+      };
+
+  static MarkRep _repFrom(Map<String, dynamic> w) => MarkRep(
+        id: w['id'] as String,
+        markId: w['mark'] as String? ?? '',
+        bookId: w['book'] as String,
+        day: _int(w['day']),
+        count: _int(w['count']),
+        authorId: w['author'] as String? ?? '',
         clientUpdated: 0,
       ).._readSyncRec(w);
 

@@ -132,6 +132,225 @@ void main() {
     expect(reciter.store.marksAt(book, w2), hasLength(1));
   });
 
+  test('how long a share lasts: from the code, changed by the owner only', () async {
+    final reciter = await _Device.make();
+    final listener = await _Device.make();
+    await reciter.engine.signUp(_user('zayd'), 'pw-zayd-123', displayName: 'Zayd');
+    final book = reciter.store.ensureActiveBook('Zayd').id;
+    await reciter.engine.enableSync(book);
+    final inv = await reciter.engine
+        .invite(book, BookRole.listener, length: const ShareLength.days(30));
+    expect(inv.length, const ShareLength.days(30));
+    await listener.engine.signUp(_user('ustadh'), 'pw-ustadh-1', displayName: 'Ustadh');
+    await listener.engine.join(inv.code);
+    final id = listener.engine.account!.id;
+    BookMember them(List<BookMember> all) => all.singleWhere((m) => m.id == id);
+    final until = them(await reciter.engine.members(book)).until!;
+    expect(until.difference(DateTime.now()).inHours, closeTo(30 * 24, 1));
+    // The member sees it too.
+    expect(them(await listener.engine.members(book)).until, until);
+
+    final later = DateTime.now().add(const Duration(days: 90));
+    await reciter.engine.setMemberEnd(book, id, later);
+    expect(them(await reciter.engine.members(book)).until!.difference(later).inSeconds.abs(),
+        lessThan(2));
+    await reciter.engine.setMemberEnd(book, id, null);
+    expect(them(await reciter.engine.members(book)).until, isNull);
+    await expectLater(listener.engine.setMemberEnd(book, id, later),
+        throwsA(isA<SyncException>()));
+    await expectLater(
+        reciter.engine.setMemberEnd(book, id, DateTime.now().subtract(const Duration(days: 1))),
+        throwsA(isA<SyncException>()));
+
+    // Leaving takes the end with it: joining again by a code with none.
+    await reciter.engine.setMemberEnd(book, id, later);
+    await listener.engine.leave(book);
+    final again = await reciter.engine.invite(book, BookRole.checker);
+    await listener.engine.join(again.code);
+    expect(them(await reciter.engine.members(book)).until, isNull);
+
+    // Its end passes (set back by hand): the job every 10 minutes takes
+    // them out, and the book leaves their device.
+    await reciter.engine.setMemberEnd(book, id, later);
+    final term = await _admin_('GET',
+        '/api/collections/share_terms/records?filter=${Uri.encodeQueryComponent("book='$book'")}');
+    final termId = ((term['items'] as List).single as Map)['id'] as String;
+    await _admin_('PATCH', '/api/collections/share_terms/records/$termId',
+        {'until': DateTime.now().subtract(const Duration(minutes: 1)).toUtc().toIso8601String()});
+    await _admin_('POST', '/api/crons/hifz_share_ends');
+    expect((await reciter.engine.members(book)).map((m) => m.id), isNot(contains(id)));
+    await listener.engine.syncNow();
+    expect(listener.store.book(book), isNull);
+  });
+
+  test('repetitions: the reciter counts, a teacher sees them, a checker cannot count',
+      () async {
+    final reciter = await _Device.make();
+    final teacher = await _Device.make();
+    await reciter.engine.signUp(_user('zayd'), 'pw-zayd-123', displayName: 'Zayd');
+    final book = reciter.store.ensureActiveBook('Zayd').id;
+    await reciter.engine.enableSync(book);
+    final inv = await reciter.engine.invite(book, BookRole.checker);
+    await teacher.engine.signUp(_user('ustadh'), 'pw-ustadh-1', displayName: 'Ustadh');
+    await teacher.engine.join(inv.code);
+    reciter.store.addMark(book, w1, MarkType.mistake);
+    final mark = reciter.store.marksOf(book).single;
+    for (var i = 0; i < 4; i++) {
+      reciter.store.addRep(mark);
+    }
+    await reciter.engine.syncNow();
+    expect(reciter.store.dirtyRecords(book)[MarkKinds.rep], isEmpty);
+    reciter.store.addRep(mark, by: -1);
+    await reciter.engine.syncNow();
+    await teacher.engine.syncNow();
+    final seen = teacher.store.marksOf(book).single;
+    expect(teacher.store.repsOf(seen).total, 3);
+    // The checker's own count is refused (and not sent again).
+    teacher.store.addRep(seen);
+    await teacher.engine.syncNow();
+    await reciter.engine.syncNow();
+    expect(reciter.store.repsOf(mark).total, 3);
+  });
+
+  test('a mark over words apart: its pair reaches the other side, and a change to it', () async {
+    final (reciter, listener, book) = await shared();
+    reciter.store.addMark(book, w1, MarkType.mistake,
+        also: const [WordRef(2, 255, 9), WordRef(2, 256, 2)]);
+    await reciter.engine.syncNow();
+    await listener.engine.syncNow();
+    final seen = listener.store.marksOf(book).single;
+    expect(seen.also, const [WordRef(2, 255, 9), WordRef(2, 256, 2)]);
+    expect(listener.store.marksAt(book, const WordRef(2, 256, 2)), [seen]);
+    reciter.store.setPair(reciter.store.marksOf(book).single, const [WordRef(2, 255, 9)]);
+    await reciter.engine.syncNow();
+    await listener.engine.syncNow();
+    expect(listener.store.marksOf(book).single.also, const [WordRef(2, 255, 9)]);
+  });
+
+  test('a book\'s muṣḥaf reaches its members; only the owner sets it', () async {
+    final (reciter, listener, book) = await shared();
+    reciter.store.setBookMushaf(book, 'oldmadani');
+    await reciter.engine.syncNow();
+    await listener.engine.syncNow();
+    expect(listener.store.book(book)!.mushaf, 'oldmadani');
+    listener.store.setBookMushaf(book, 'uthmani');
+    expect(listener.store.book(book)!.mushaf, 'oldmadani', reason: 'not theirs');
+  });
+
+  test('nobody signed in reads nothing, not even a book with no members yet', () async {
+    final owner = await _Device.make();
+    await owner.engine.signUp(_user('alone'), 'pw-alone-123', displayName: 'Alone');
+    final book = owner.store.ensureActiveBook('Alone').id;
+    await owner.engine.enableSync(book);
+    owner.store.addMark(book, w1, MarkType.mistake);
+    await owner.engine.syncNow();
+    for (final c in ['books', 'sessions', 'marks', 'mark_fixes', 'mark_comments', 'mark_links', 'mark_reps']) {
+      final r = await http.get(Uri.parse('$_url/api/collections/$c/records'));
+      expect(r.statusCode, 200, reason: c);
+      expect((jsonDecode(r.body) as Map)['totalItems'], 0, reason: c);
+    }
+  });
+
+  /// A user's own token, signed in by hand (for calls the app never makes).
+  Future<String> tokenOf(String username, String password) async {
+    final r = await http.post(Uri.parse('$_url/api/collections/users/auth-with-password'),
+        headers: {'content-type': 'application/json'},
+        body: jsonEncode({'identity': username, 'password': password}));
+    return (jsonDecode(r.body) as Map)['token'] as String;
+  }
+
+  test('someone removed: not back by the same code, nor changing what they wrote',
+      () async {
+    final reciter = await _Device.make();
+    final listener = await _Device.make();
+    await reciter.engine.signUp(_user('zayd'), 'pw-zayd-123', displayName: 'Zayd');
+    final book = reciter.store.ensureActiveBook('Zayd').id;
+    await reciter.engine.enableSync(book);
+    final inv = await reciter.engine.invite(book, BookRole.listener);
+    final name = _user('gone');
+    await listener.engine.signUp(name, 'pw-gone-1234');
+    await listener.engine.join(inv.code);
+    final s = listener.store.startSession(bookId: book, script: 'indopak');
+    listener.store.addMark(book, w1, MarkType.doubt, sessionId: s.id);
+    await listener.engine.syncNow();
+    final mark = listener.store.marksAt(book, w1).single;
+
+    final id = listener.engine.account!.id;
+    await reciter.engine.removeMember(book, id);
+    await expectLater(listener.engine.join(inv.code), throwsA(isA<SyncException>()));
+
+    // Their mark, changed by hand: refused (they're not in the book now).
+    final token = await tokenOf(name, 'pw-gone-1234');
+    final r = await http.patch(Uri.parse('$_url/api/collections/marks/records/${mark.id}'),
+        headers: {'Authorization': token, 'content-type': 'application/json'},
+        body: jsonEncode({'comment': 'changed', 'client_updated': DateTime.now().millisecondsSinceEpoch}));
+    expect(r.statusCode, isNot(200));
+
+    // A new code from the owner lets them in again.
+    final again = await reciter.engine.invite(book, BookRole.listener);
+    await listener.engine.join(again.code);
+    expect((await reciter.engine.members(book)).map((m) => m.id), contains(id));
+  });
+
+  test('the same code again does not start one\'s time again; a past end is refused',
+      () async {
+    final reciter = await _Device.make();
+    final listener = await _Device.make();
+    await reciter.engine.signUp(_user('zayd'), 'pw-zayd-123', displayName: 'Zayd');
+    final book = reciter.store.ensureActiveBook('Zayd').id;
+    await reciter.engine.enableSync(book);
+    final inv = await reciter.engine
+        .invite(book, BookRole.listener, length: const ShareLength.days(30));
+    await listener.engine.signUp(_user('ustadh'), 'pw-ustadh-1');
+    await listener.engine.join(inv.code);
+    final id = listener.engine.account!.id;
+    Future<DateTime?> end() async =>
+        (await reciter.engine.members(book)).singleWhere((m) => m.id == id).until;
+    final first = (await end())!;
+    await reciter.engine.setMemberEnd(book, id, DateTime.now().add(const Duration(days: 1)));
+    await listener.engine.join(inv.code);
+    expect((await end())!.isBefore(first), isTrue);
+
+    final soon = await reciter.engine.invite(book, BookRole.listener,
+        length: ShareLength.until(DateTime.now().add(const Duration(seconds: 2))));
+    await Future<void>.delayed(const Duration(seconds: 3));
+    final late = await _Device.make();
+    await late.engine.signUp(_user('late'), 'pw-late-1234');
+    await expectLater(late.engine.join(soon.code), throwsA(isA<SyncException>()));
+  });
+
+  test('other members\' usernames are the owner\'s to see', () async {
+    final (reciter, listener, book) = await shared();
+    final checker = await _Device.make();
+    await checker.engine.signUp(_user('checker'), 'pw-checker-1', displayName: 'Checker');
+    await checker.engine.join((await reciter.engine.invite(book, BookRole.checker)).code);
+    final seen = {for (final m in await listener.engine.members(book)) m.role: m.username};
+    expect(seen[BookRole.owner], isNotEmpty);
+    expect(seen[BookRole.listener], listener.engine.account!.username);
+    expect(seen[BookRole.checker], isEmpty);
+    final all = await reciter.engine.members(book);
+    expect(all.every((m) => m.username.isNotEmpty), isTrue);
+  });
+
+  test('a new password needs 10 characters', () async {
+    final d = await _Device.make();
+    await expectLater(d.engine.signUp(_user('short'), 'pw-shrt-9'), throwsA(isA<SyncException>()));
+  });
+
+  test('every rule asks for a signed-in user', () async {
+    final list = await _admin_('GET', '/api/collections?perPage=200');
+    const guard = '@request.auth.id != ""';
+    for (final c in (list['items'] as List).cast<Map>()) {
+      final name = c['name'] as String;
+      if (name.startsWith('_') || name == 'users') continue;
+      for (final r in ['listRule', 'viewRule', 'createRule', 'updateRule', 'deleteRule']) {
+        final rule = c[r] as String?;
+        if (rule == null) continue; // superusers only
+        expect(rule.startsWith(guard), isTrue, reason: '$name.$r: $rule');
+      }
+    }
+  });
+
   test('a fix and a comment edit made at once both survive', () async {
     final (reciter, listener, book) = await shared();
     reciter.store.addMark(book, w1, MarkType.mistake);

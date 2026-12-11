@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -84,8 +85,7 @@ void main() {
     final text = high.dataOf(50), whole = high.dataOf(50, margins: true);
     final sprites = high.reader.page(50).sprites;
     expect(whole.pageToken.length, sprites.length);
-    expect(text.pageToken.length,
-        sprites.where((r) => PageGroup.inLines(r.group) && r.id & 0x7F != 0).length);
+    expect(text.pageToken.length, sprites.where((r) => PageGroup.inLines(r.group)).length);
     expect(text.frameW, text.blockW);
     expect(text.frameH, closeTo(13 * text.pitch, .01));
     expect(whole.frameW, 2125);
@@ -105,37 +105,44 @@ void main() {
     expect(lowText.rowCentres.length, 13);
   }, skip: !here);
 
-  test('v2: the ornaments shared; the frame only with the margins', () {
+  test('v4: the ornaments shared, turned as printed; the frame only with the margins', () {
     final shared = high.reader.shared;
-    if (shared.isEmpty) return markTestSkipped('a v1 set');
     int count(OriginalPageData d, SharedKind k) => [
           for (var i = 0; i < d.sharedRects.length ~/ 4; i++)
             if (shared.indexWhere((e) => e.sprX == d.sharedRects[i * 4] && e.sprY == d.sharedRects[i * 4 + 1]) case final j
                 when j >= 0 && shared[j].kind == k)
               j
         ].length;
-    // Page 50: its āyah circles, each a ring and a number, in the
-    // ornament colour and the ink; its frame only with the margins.
+    // Page 50: its āyah circles, each a ring and its digits, in the
+    // ornament colour and the ink; its frame and rules only with the margins.
     final text = high.dataOf(50), whole = high.dataOf(50, margins: true);
     final ends = MushafRepo.pageSync(kIndoPakPrint, 50)!
         .expand((l) => l.words)
         .where((w) => w.isMarker)
         .length;
     expect(count(text, SharedKind.ayahFrame), ends);
-    expect(count(text, SharedKind.ayahNumber), ends);
+    expect(count(text, SharedKind.digit), greaterThanOrEqualTo(ends));
     expect(count(text, SharedKind.pageFrame), 0);
-    // (Page 50's own frame is drawn a little otherwise: it keeps it.)
-    expect(count(whole, SharedKind.pageFrame), 0);
-    expect(count(high.dataOf(600), SharedKind.pageFrame), 0);
-    expect(count(high.dataOf(600, margins: true), SharedKind.pageFrame), greaterThanOrEqualTo(4));
+    expect(count(whole, SharedKind.pageFrame), greaterThan(12), reason: 'the frame and its 12 rules');
     for (var i = 0; i < text.sharedToken.length; i++) {
       expect(text.sharedToken[i], greaterThanOrEqualTo(0), reason: 'each circle its āyah\'s');
+      expect(text.sharedSin[i], 0, reason: 'the lines\' circles upright');
     }
-    // Page 67 (Āl ʿImrān's banner): its frame shared, on the banner's line.
+    // The frame's sides: its corners and centres turned a quarter.
+    expect(whole.sharedSin.where((s) => s.abs() > .99), isNotEmpty);
+    // Page 67 (Āl ʿImrān's banner): its frame in shared pieces, on the
+    // banner's line, all in the ornament colour.
     final banner = high.dataOf(67);
-    expect(count(banner, SharedKind.border), 1);
-    // The opening pages keep their own banners.
-    expect(count(high.dataOf(1, margins: true), SharedKind.border), 0);
+    expect(count(banner, SharedKind.border), greaterThan(10));
+    final rows = {
+      for (var i = 0; i < banner.sharedToken.length; i++)
+        if (banner.sharedOrnament[i] == 2) banner.sharedRow[i],
+    };
+    expect(rows, hasLength(1));
+    // The low tier: the same pieces at 0.72, from the same atlas.
+    final lowBanner = low.dataOf(67);
+    expect(lowBanner.sharedRects, banner.sharedRects);
+    expect(lowBanner.sharedScale.first, closeTo(.72, .72 * .003), reason: 'each piece fitted, ±0.2%');
     for (final atlas in [high, low]) {
       expect(File('$dir/${atlas.tier.name}/shared.webp').existsSync(), isTrue);
     }
@@ -206,12 +213,19 @@ void main() {
     final w = MushafRepo.tokenOf(kIndoPakPrint, MushafRepo.globalAyahOf(113, 3), 0);
     expect(last.tokens[w], isNull);
     expect(last.pageToken, contains(w));
-    // Its closing duʿāʾ (the page's furniture, in the text's group) only
-    // on the whole page.
-    final lastRow = last.rowCentres[last.tokens[w + 1]!.row];
-    for (var i = 0; i < last.pageY.length; i++) {
-      expect(last.pageY[i], lessThan(lastRow + last.pitch * 7), reason: 'nothing below the lines');
+    // Its closing duʿāʾ stands under the last sūrah, margins or not: the
+    // page's own (no word's), below the last line, filling the page.
+    final end = MushafRepo.tokenOf(kIndoPakPrint, MushafRepo.globalAyahOf(114, 6), -1);
+    final lastRow = last.tokens[end]!.row;
+    for (final d in [last, high.dataOf(847, margins: true)]) {
+      final below = [
+        for (var i = 0; i < d.pageY.length; i++)
+          if (d.pageRow[i] > lastRow && d.pageToken[i] < 0) i,
+      ];
+      expect(below.length, greaterThan(50), reason: 'the duʿāʾ, margins ${d.margins}');
     }
+    final bottom = [for (var i = 0; i < last.pageY.length; i++) last.pageY[i]].reduce(math.max);
+    expect(bottom, greaterThan(last.frameH * .8), reason: 'no gap at the foot of the page');
   }, skip: !here);
 
   test('where the print\'s outlines and the tokens differ', () {

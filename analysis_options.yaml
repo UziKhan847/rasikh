@@ -4,10 +4,9 @@ analyzer:
     - android/**
     - ios/**
     - web/**
-    - tools/**
     - windows/**
     - macos/**
     - linux/**
-    # The design handoff: reference copies of code installed in lib/ui.
-    - design_handoff_qiraah_flutter/**
+    # Local notes and the design hand-off (reference copies of lib/ui code).
+    - docs/**
 include: package:flutter_lints/flutter.yaml

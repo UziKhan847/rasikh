@@ -12,6 +12,11 @@ const _kSwitchBand = 34.0;
 const _kZoomExit = 32.0;
 const _kPageNumberHalf = 22.0;
 
+/// Portrait: the room kept under the page, over the bar, for a pill that
+/// would otherwise cover the text (revealing what's recited: its status;
+/// choosing pages to export: the range).
+const _kOverBarRoom = 30.0;
+
 /// The muṣḥaf as Hifẓ mode's home ([MushafPageScreen.home]), laid out by
 /// [HifzLayout] — fixed by the window, so turning a tool on never moves the
 /// pages. Portrait: the line above the page (sūrah · page · juzʼ, each
@@ -72,9 +77,13 @@ extension _HifzChrome on _MushafPageScreenState {
         } else {
           pages = _pager(s, paper,
               fitWidth: false,
-              margin: EdgeInsets.symmetric(
-                  horizontal: c.maxWidth * (_script == 'indopak' ? .01 : .025),
-                  vertical: 2),
+              // Revealing what's recited: room under the page for its status,
+              // over the bar (a page bound by the width doesn't move).
+              margin: EdgeInsets.fromLTRB(
+                  c.maxWidth * (_script == 'indopak' ? .01 : .025),
+                  2,
+                  c.maxWidth * (_script == 'indopak' ? .01 : .025),
+                  _memoFollow || _exportPick != null ? 2 + _kOverBarRoom : 2),
               // The line keeps its place; the view switch sits in it, between
               // the page number and the juzʼ (unless a tool's bar hides it).
               head: (page, _) => RepaintBoundary(
@@ -161,12 +170,16 @@ extension _HifzChrome on _MushafPageScreenState {
                     ),
                   );
                 }(),
-              if (_exportPick != null)
+              // Choosing pages to export: what to tap, then what's chosen —
+              // where the Listening pill goes (below), off the text.
+              if (_exportPick != null && !(layout.landscape && layout.slotAxis == Axis.vertical))
                 Positioned(
-                  top: layout.pager.top + 8,
+                  top: layout.landscape ? layout.pager.top + 8 : null,
+                  bottom: layout.landscape ? null : c.maxHeight - layout.pager.bottom + 3,
                   left: layout.pager.left + 16,
                   right: c.maxWidth - layout.pager.right + 16,
-                  child: IgnorePointer(child: Center(child: _exportPickPill(paper))),
+                  child: IgnorePointer(
+                      child: Center(child: _exportPickPill(paper, dense: !layout.landscape))),
                 ),
 
               Positioned.fromRect(
@@ -268,10 +281,16 @@ extension _HifzChrome on _MushafPageScreenState {
                   ),
                 ),
               // Memorizing, revealing what's recited: its status (and the
-              // warning) in a pill at the top of the pages, clear of the bar.
-              if (_memoFollow)
+              // warning) in a pill clear of the text — in portrait in the room
+              // kept under the page, over the bar; on its side beside the
+              // pages, at the top of the bar's panel (see _hifzSlot). With the
+              // bar under the pages, at the top of the pages.
+              if (_memoFollow && !(layout.landscape && layout.slotAxis == Axis.vertical))
                 Positioned(
-                  top: layout.pager.top + 6,
+                  top: layout.landscape ? layout.pager.top + 6 : null,
+                  bottom: layout.landscape
+                      ? null
+                      : c.maxHeight - layout.pager.bottom + 3,
                   left: layout.pager.left + 8,
                   width: layout.pager.width - 16,
                   child: Center(
@@ -468,8 +487,8 @@ extension _HifzChrome on _MushafPageScreenState {
     if (on != _zoom) _update(() => _zoom = on);
   }
 
-  Widget _hifzHintPill(MushafPaper paper, String text) => Container(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+  Widget _hifzHintPill(MushafPaper paper, String text, {bool dense = false}) => Container(
+        padding: EdgeInsets.symmetric(horizontal: 14, vertical: dense ? 4 : 8),
         decoration: BoxDecoration(
           color: paper.chrome,
           borderRadius: BorderRadius.circular(20),
@@ -484,7 +503,10 @@ extension _HifzChrome on _MushafPageScreenState {
         ),
         child: Text(text,
             textAlign: TextAlign.center,
-            style: uiStyle(context, size: 13, weight: FontWeight.w600, color: paper.ink)),
+            maxLines: dense ? 1 : null,
+            overflow: dense ? TextOverflow.ellipsis : null,
+            style: uiStyle(context,
+                size: dense ? 12.5 : 13, weight: FontWeight.w600, color: paper.ink)),
       );
 
   /// The glyph sheets the pages' size calls for, loading now rather than
@@ -978,11 +1000,26 @@ extension _HifzChrome on _MushafPageScreenState {
       BuildContext context, AppSettings s, MushafPaper paper, Axis axis) {
     final l = context.l10n;
     final vertical = axis == Axis.vertical;
+    // Extending a mark, linking one: what to do, in the bar's place rather
+    // than over the page's top line.
+    if (_pairing != null) return _pairBar(paper, axis: axis);
+    if (_extending != null) return _extendBar(paper, axis: axis);
+    if (_linking != null) return _linkBar(paper, axis: axis);
     if (_exportPick != null) return _exportPickBar(paper, axis);
     if (_memorizing) {
-      return vertical
-          ? _memorizeBar(paper, vertical: true)
-          : _memorizeBar(paper, compact: true);
+      if (!vertical) return _memorizeBar(paper, compact: true);
+      final bar = _memorizeBar(paper, vertical: true);
+      if (!_memoFollow) return bar;
+      // Revealing what's recited: its status heads the panel, off the pages.
+      return Column(mainAxisSize: MainAxisSize.min, children: [
+        FollowStrip(
+            dense: true,
+            ink: paper.ink,
+            sub: paper.sub,
+            accent: paper.id == 'mono' ? paper.ink : paper.acc),
+        const SizedBox(height: 6),
+        bar,
+      ]);
     }
     if (_reviewing) return _reviewBar(paper, axis: axis);
     if (_marking.active) {
@@ -1364,7 +1401,17 @@ extension _HifzChrome on _MushafPageScreenState {
 
   /// What to tap, then what's been chosen: above the page, under the finger's
   /// way (taps go through it).
-  Widget _exportPickPill(MushafPaper paper) {
+  Widget _exportPickPill(MushafPaper paper, {bool dense = false}) => KeyedSubtree(
+      key: const ValueKey('export-pick-range'),
+      child: _hifzHintPill(paper, _exportPickLabel(), dense: dense));
+
+  /// The same in the side panel, over its buttons.
+  Widget _exportPickText(MushafPaper paper) => Text(_exportPickLabel(),
+      key: const ValueKey('export-pick-range'),
+      textAlign: TextAlign.center,
+      style: uiStyle(context, size: 12.5, weight: FontWeight.w600, color: paper.ink));
+
+  String _exportPickLabel() {
     final l = context.l10n;
     final pick = _exportPick!;
     String name(int v) => switch (pick.unit) {
@@ -1382,8 +1429,7 @@ extension _HifzChrome on _MushafPageScreenState {
             ExportPickUnit.verse => l.exPickHintVerse,
           }
         : (a == b ? name(a) : '${name(a < b! ? a : b)} – ${name(a < b ? b : a)}');
-    return KeyedSubtree(
-        key: const ValueKey('export-pick-range'), child: _hifzHintPill(paper, text));
+    return text;
   }
 
   Widget _exportPickBar(MushafPaper paper, Axis axis) {
@@ -1425,7 +1471,14 @@ extension _HifzChrome on _MushafPageScreenState {
     ];
     if (axis == Axis.vertical) {
       return SingleChildScrollView(
-        child: Column(mainAxisSize: MainAxisSize.min, children: [cancel, ...units, done]),
+        // What to tap, then what's chosen, heads the panel.
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          _exportPickText(paper),
+          const SizedBox(height: 6),
+          cancel,
+          ...units,
+          done,
+        ]),
       );
     }
     return Row(children: [
@@ -1503,6 +1556,11 @@ extension _HifzChrome on _MushafPageScreenState {
       return _popoverBody(c, [
         row(AppIcons.indexList, l.mzStartFrom, l.mzStartFromSub, _memorizeFrom),
         row(AppIcons.memorize, l.mzStartCards, l.mzStartCardsSub, _memorizeAsCards),
+        if (kFollowSupported) ...[
+          const Divider(height: 8),
+          // Revealing as you recite: whether it stays on the āyah.
+          const FollowStrictSwitch(),
+        ],
       ]);
     });
   }

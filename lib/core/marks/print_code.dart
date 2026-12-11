@@ -36,13 +36,17 @@ class PageCode {
 class CodedMark {
   final WordRef ref;
   final WordRef? to;
+
+  /// Its paired words ([Mark.also]).
+  final List<WordRef> also;
   final MarkType type;
   final bool fixed;
   final String comment;
-  const CodedMark(this.ref, this.type, {this.to, this.fixed = false, this.comment = ''});
+  const CodedMark(this.ref, this.type,
+      {this.to, this.also = const [], this.fixed = false, this.comment = ''});
 
   /// Same words and kind (one page scanned twice, or a mark on two pages).
-  String get sameAs => '${ref.key}-${to?.key}-${type.code}';
+  String get sameAs => '${ref.key}-${to?.key}-${encodeAlso(also)}-${type.code}';
 }
 
 const _prefix = 'RSK1:';
@@ -70,7 +74,8 @@ String encodePageCode(PageCode c, {int maxChars = kPageCodeMaxChars}) {
           () {
             lost = true;
             final short = cut == 0 ? '' : '${m.comment.substring(0, cut).trimRight()}…';
-            return CodedMark(m.ref, m.type, to: m.to, fixed: m.fixed, comment: short);
+            return CodedMark(m.ref, m.type,
+                to: m.to, also: m.also, fixed: m.fixed, comment: short);
           }()
         ] else
           m,
@@ -83,7 +88,8 @@ String encodePageCode(PageCode c, {int maxChars = kPageCodeMaxChars}) {
   while (n > 0) {
     n--;
     final marks = [
-      for (final m in c.marks.take(n)) CodedMark(m.ref, m.type, to: m.to, fixed: m.fixed),
+      for (final m in c.marks.take(n))
+        CodedMark(m.ref, m.type, to: m.to, also: m.also, fixed: m.fixed),
     ];
     final text = _text(c, marks, true);
     if (text.length <= maxChars) return text;
@@ -109,8 +115,10 @@ String _text(PageCode c, List<CodedMark> marks, bool partial) {
       ..add(bytes);
   }
 
+  // Format 2 has paired words; a code without any stays 1, for older apps.
+  final pairs = marks.take(255).any((m) => m.also.isNotEmpty);
   b
-    ..addByte(1) // format
+    ..addByte(pairs ? 2 : 1) // format
     ..addByte(partial ? 1 : 0)
     ..addByte(_scripts.indexOf(c.script) & 0xFF);
   u16(c.page);
@@ -122,13 +130,22 @@ String _text(PageCode c, List<CodedMark> marks, bool partial) {
     b.addByte(m.ref.word.clamp(0, 255));
     final t = _types.indexOf(m.type.code);
     final to = m.to != null && m.to!.key != m.ref.key ? m.to : null;
+    final also = m.also.take(Mark.maxPair - 1).toList();
     b.addByte((t < 0 ? 0 : t) |
+        (also.isNotEmpty ? 0x10 : 0) |
         (m.fixed ? 0x20 : 0) |
         (to != null ? 0x40 : 0) |
         (m.comment.isNotEmpty ? 0x80 : 0));
     if (to != null) {
       u16(to.globalAyah);
       b.addByte(to.word.clamp(0, 255));
+    }
+    if (also.isNotEmpty) {
+      b.addByte(also.length);
+      for (final w in also) {
+        u16(w.globalAyah);
+        b.addByte(w.word.clamp(0, 255));
+      }
     }
     if (m.comment.isNotEmpty) str(m.comment, 200);
   }
@@ -151,7 +168,8 @@ PageCode? decodePageCode(String text) {
       return s;
     }
 
-    if (u8() != 1) return null;
+    final format = u8();
+    if (format != 1 && format != 2) return null;
     final partial = u8() & 1 == 1;
     final si = u8();
     final page = u16();
@@ -172,12 +190,23 @@ PageCode? decodePageCode(String text) {
         final (s, a) = surahAyahFromGlobal(tg);
         to = WordRef(s, a, tw);
       }
+      final also = <WordRef>[];
+      if (format == 2 && f & 0x10 != 0) {
+        final count = u8();
+        for (var j = 0; j < count; j++) {
+          final pg = u16();
+          final pw = u8();
+          if (pg >= totalAyahs) return null;
+          final (s, a) = surahAyahFromGlobal(pg);
+          also.add(WordRef(s, a, pw));
+        }
+      }
       final comment = f & 0x80 != 0 ? str() : '';
       final (s, a) = surahAyahFromGlobal(g);
-      final ti = f & 0x1F;
+      final ti = f & (format == 2 ? 0x0F : 0x1F);
       marks.add(CodedMark(WordRef(s, a, w),
           MarkType.fromCode(ti < _types.length ? _types[ti] : null),
-          to: to, fixed: f & 0x20 != 0, comment: comment));
+          to: to, also: also, fixed: f & 0x20 != 0, comment: comment));
     }
     return PageCode(
       bookId: id,

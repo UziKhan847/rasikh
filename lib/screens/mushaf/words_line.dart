@@ -17,7 +17,7 @@ class WordsLine extends StatelessWidget {
   final int ayah;
   final int from, to;
   final bool match;
-  final int focus;
+  final int focus, focusTo;
   final Map<int, MarkVisual> marks;
   final MarkPalette? markPal;
   final Color ink, accent, strongBg, verseBg;
@@ -35,6 +35,7 @@ class WordsLine extends StatelessWidget {
     required this.verseBg,
     this.match = false,
     this.focus = -1,
+    this.focusTo = -1,
     this.marks = const {},
     this.markPal,
     this.fontSize = 20,
@@ -100,6 +101,7 @@ class WordsLine extends StatelessWidget {
               marks: marks,
               markPal: markPal,
               focus: focus,
+              focusTo: focusTo,
               justify: false,
               rewrap: true,
               matchFrom: match ? first + lo : -1,

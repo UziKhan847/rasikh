@@ -97,8 +97,8 @@ install(TARGETS ${BINARY_NAME} RUNTIME DESTINATION "${CMAKE_INSTALL_PREFIX}"
 install(FILES "${FLUTTER_ICU_DATA_FILE}" DESTINATION "${INSTALL_BUNDLE_DATA_DIR}"
   COMPONENT Runtime)
 
-# The window's icon (the launcher icon, from assets/apk_icons).
-install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/../assets/apk_icons/app_launcher_icon.png"
+# The window's icon (the round one, from assets/apk_icons).
+install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/../assets/apk_icons/app_icon_linux.png"
   DESTINATION "${INSTALL_BUNDLE_DATA_DIR}" RENAME "rasikh.png"
   COMPONENT Runtime)
 

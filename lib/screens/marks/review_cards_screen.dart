@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'rep_counter.dart' show canCountReps, countRep, uncountRep;
 import 'package:flutter/services.dart';
 
 import '../../core/audio.dart';
@@ -345,6 +346,23 @@ class _ReviewCardsScreenState extends State<ReviewCardsScreen> {
     if (hit(KeyAction.reviewRepeat)) return did(_repeatWord);
     if (hit(KeyAction.reviewRepeatVerse)) return did(_repeatVerse);
     if (hit(KeyAction.reviewFix)) return did(_c.markFixed);
+    // The repetition counter's: one more (at the target, on), one fewer,
+    // today's back to 0.
+    final cur = _c.current;
+    if (cur != null && !cur.type.isFluency) {
+      final s = SettingsScope.of(context);
+      if (hit(KeyAction.repCount)) {
+        return did(() => countRep(_c.store, cur, s,
+            onTarget: () {
+              if (_c.hasNext) _c.next();
+            },
+            stillOn: () => mounted && _c.current?.id == cur.id));
+      }
+      if (hit(KeyAction.repLess)) return did(() => uncountRep(_c.store, cur));
+      if (hit(KeyAction.repReset) && canCountReps(_c.store, cur)) {
+        return did(() => _c.store.resetRepsToday(cur));
+      }
+    }
     if (hit(KeyAction.undo)) return did(_c.undo);
     if (hit(KeyAction.leave)) return did(_end);
     return KeyEventResult.ignored;
@@ -646,6 +664,8 @@ class _ReviewCardsScreenState extends State<ReviewCardsScreen> {
                     marks: marks,
                     markPal: mp,
                     focus: r.key,
+                    focusTo: m.to?.key ?? -1,
+                    focusAlso: [for (final w in m.also) w.key],
                     playAyah: _playAyah,
                     playWord: _playWord,
                     reciting: _reciting,

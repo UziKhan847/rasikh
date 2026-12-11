@@ -25,6 +25,12 @@ class VerseView extends StatelessWidget {
   /// The word in focus ([WordRef.key]); -1 for none.
   final int focus;
 
+  /// A mark over several words: its last ([MushafLineSpec.inFocus]).
+  final int focusTo;
+
+  /// Its words paired with it, apart from it.
+  final List<int> focusAlso;
+
   /// Memorize: tokens from here on are hidden (see [MushafLineSpec.hideFrom]).
   final int hideFrom;
   final int playAyah, playWord;
@@ -44,6 +50,8 @@ class VerseView extends StatelessWidget {
     this.marks = const {},
     this.markPal,
     this.focus = -1,
+    this.focusTo = -1,
+    this.focusAlso = const [],
     this.hideFrom = -1,
     this.playAyah = -1,
     this.playWord = -1,
@@ -137,6 +145,8 @@ class VerseView extends StatelessWidget {
                 marks: marks,
                 markPal: markPal,
                 focus: focus,
+                focusTo: focusTo,
+                focusAlso: focusAlso,
                 hideFrom: hideFrom,
                 rewrap: true,
               ),

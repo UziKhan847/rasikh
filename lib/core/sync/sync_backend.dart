@@ -19,18 +19,59 @@ class BookMember {
   final String username;
   final String displayName;
   final BookRole role;
+
+  /// When the book stops being shared with them; null: not until the owner
+  /// removes them or they leave.
+  final DateTime? until;
   const BookMember(
       {required this.id,
       required this.username,
       required this.displayName,
-      required this.role});
+      required this.role,
+      this.until});
+}
+
+/// How long a book stays shared with whoever joins by a code: so many
+/// [days] from joining, until a set date, or (neither) until the owner
+/// stops it.
+class ShareLength {
+  final int days;
+  final DateTime? until;
+  const ShareLength.forever()
+      : days = 0,
+        until = null;
+  const ShareLength.days(this.days) : until = null;
+  const ShareLength.until(DateTime this.until) : days = 0;
+  bool get forever => days <= 0 && until == null;
+
+  /// The end for one joining at [now]; null: none.
+  DateTime? endFrom(DateTime now) =>
+      until ?? (days > 0 ? now.add(Duration(days: days)) : null);
+
+  /// A setting's value ('forever', or days) as a length.
+  static ShareLength ofSetting(String v) {
+    final d = int.tryParse(v) ?? 0;
+    return d > 0 ? ShareLength.days(d) : const ShareLength.forever();
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is ShareLength && other.days == days && other.until == until;
+  @override
+  int get hashCode => Object.hash(days, until);
 }
 
 class Invite {
   final String code;
   final BookRole role;
+
+  /// Until when the code can be used (not how long the share lasts).
   final DateTime expires;
-  const Invite(this.code, this.role, this.expires);
+
+  /// How long the book stays shared with whoever joins by it.
+  final ShareLength length;
+  const Invite(this.code, this.role, this.expires,
+      {this.length = const ShareLength.forever()});
 }
 
 class PushResult {
@@ -116,10 +157,14 @@ abstract interface class SyncBackend {
   Future<List<Map<String, dynamic>>> pull(
       String collection, String bookId, String? since);
 
-  Future<Invite> createInvite(String bookId, BookRole role);
+  Future<Invite> createInvite(String bookId, BookRole role,
+      {ShareLength length = const ShareLength.forever()});
   Future<String> acceptInvite(String code);
   Future<List<BookMember>> members(String bookId);
   Future<void> removeMember(String bookId, String userId);
+
+  /// The owner sets when [userId]'s share ends (null: no end).
+  Future<void> setMemberEnd(String bookId, String userId, DateTime? until);
   Future<void> leaveBook(String bookId);
 
   /// Live changes to [bookId] (collection, wire row). May never emit, in
@@ -174,13 +219,17 @@ class NoServerBackend implements SyncBackend {
           String collection, String bookId, String? since) =>
       throw _e;
   @override
-  Future<Invite> createInvite(String bookId, BookRole role) => throw _e;
+  Future<Invite> createInvite(String bookId, BookRole role,
+          {ShareLength length = const ShareLength.forever()}) =>
+      throw _e;
   @override
   Future<String> acceptInvite(String code) => throw _e;
   @override
   Future<List<BookMember>> members(String bookId) => throw _e;
   @override
   Future<void> removeMember(String bookId, String userId) => throw _e;
+  @override
+  Future<void> setMemberEnd(String bookId, String userId, DateTime? until) => throw _e;
   @override
   Future<void> leaveBook(String bookId) => throw _e;
   @override

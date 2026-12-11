@@ -6,8 +6,8 @@ import 'package:rasikh/core/l10n.dart';
 import 'package:rasikh/core/settings.dart';
 import 'package:rasikh/screens/settings_screen.dart';
 
-/// Reachability check for the new Downloads screen: Settings → "Manage
-/// downloads" → the Downloads screen. Doesn't wait for [DownloadsScreen]'s
+/// Reachability check for the Downloads & storage screen: Settings →
+/// "Downloads & storage" → its screen. Doesn't wait for [DownloadsScreen]'s
 /// own async load (which tokenizes every sūrah's word count for the
 /// word-by-word status column) to finish — that's real asset/isolate work
 /// better left to a manual pass, per the project's existing "verify on a
@@ -42,19 +42,19 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   testWidgets(
-      'Settings: "Manage downloads" opens the Downloads screen, loading state first',
+      'Settings: "Downloads & storage" opens its screen, loading state first',
       (tester) async {
     final (settings, progress) = await _boot();
     await tester.pumpWidget(_harness(settings, progress, const SettingsScreen()));
     await tester.pumpAndSettle();
 
-    await tester.ensureVisible(find.text('Manage downloads'));
+    await tester.ensureVisible(find.byKey(const ValueKey('settings-storage')));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Manage downloads'));
+    await tester.tap(find.byKey(const ValueKey('settings-storage')));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
 
-    expect(find.text('Downloads'), findsWidgets); // AppBar title
+    expect(find.widgetWithText(AppBar, 'Downloads & storage'), findsOneWidget);
     expect(find.byType(CircularProgressIndicator), findsWidgets);
   });
 }

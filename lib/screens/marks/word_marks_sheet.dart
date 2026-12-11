@@ -31,8 +31,12 @@ class WordMarksPanel extends StatelessWidget {
   /// Where a mark can be stretched over more words, a tap at a time (the
   /// muṣḥaf): "Extend to…" on its tile.
   final ValueChanged<Mark>? onExtend;
+
+  /// Where words apart can be paired with a mark, a tap at a time (the
+  /// muṣḥaf): "Pair with…" on its tile.
+  final ValueChanged<Mark>? onPair;
   const WordMarksPanel(
-      {super.key, required this.ref, this.sessionId, this.onLink, this.onExtend});
+      {super.key, required this.ref, this.sessionId, this.onLink, this.onExtend, this.onPair});
 
   @override
   Widget build(BuildContext context) {
@@ -87,7 +91,8 @@ class WordMarksPanel extends StatelessWidget {
                 mp: mp,
                 sessionId: sessionId,
                 onLink: _link(context),
-                onExtend: onExtend),
+                onExtend: onExtend,
+                onPair: onPair),
         if (canMark) ...[
           const SizedBox(height: 6),
           Text(context.l10n.mkAddMark,
@@ -147,9 +152,11 @@ class _MarkTile extends StatelessWidget {
       required this.mp,
       required this.sessionId,
       this.onLink,
-      this.onExtend});
+      this.onExtend,
+      this.onPair});
 
   final ValueChanged<Mark>? onExtend;
+  final ValueChanged<Mark>? onPair;
 
   @override
   Widget build(BuildContext context) {
@@ -222,16 +229,22 @@ class _MarkTile extends StatelessWidget {
                 sessionKindLabel(context, session.kind),
               if (fix != null)
                 context.l10n.mkFixedOn(shortDate(context, fix.fixedAt)),
+              // How much it's been practised (a teacher sees it too).
+              if (store.repsOf(mark) case (:final today, :final total) when total > 0)
+                context.l10n.rpCount(total, today),
             ].join(' · '),
             style: uiStyle(context, size: 12, color: p.ink3),
           ),
-          // One mark over several words: from where to where.
-          if (mark.isSpan)
+          // One mark over several words: from where to where (and the
+          // words paired with them).
+          if (mark.isMulti)
             Text(
               key: const ValueKey('mark-span'),
               [
-                '${mark.ref.surah}:${mark.ref.ayah}:${mark.ref.word} → '
-                    '${mark.to!.surah}:${mark.to!.ayah}:${mark.to!.word}',
+                [
+                  mark.isSpan ? '${mark.ref} → ${mark.to}' : '${mark.ref}',
+                  for (final w in mark.also) '$w',
+                ].join(' + '),
                 if (mark.spanWords(MarksStore.ayahWords)?.length case final n?)
                   context.l10n.mkSpanWords(n),
               ].join(' · '),
@@ -272,6 +285,13 @@ class _MarkTile extends StatelessWidget {
             // Over more words (a touch screen's Shift and drag).
             if (canEdit && onExtend != null && !mark.ref.isWholeAyah && !mark.type.isBreath)
               _act(context, Icons.swap_horiz, context.l10n.mkExtend, 'extend'),
+            // Words apart (a desktop's Ctrl and clicks).
+            if (canEdit &&
+                onPair != null &&
+                !mark.ref.isWholeAyah &&
+                !mark.type.isBreath &&
+                mark.type != MarkType.mutashabih)
+              _act(context, AppIcons.link, context.l10n.mkPair, 'pair'),
             if (canEdit)
               _act(
                   context,
@@ -313,6 +333,8 @@ class _MarkTile extends StatelessWidget {
       onLink?.call(mark);
     } else if (v == 'extend') {
       onExtend?.call(mark);
+    } else if (v == 'pair') {
+      onPair?.call(mark);
     } else if (v == 'comment') {
       final technique = mark.type == MarkType.mutashabih;
       final t = await askText(context,

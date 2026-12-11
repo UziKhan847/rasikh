@@ -7,13 +7,17 @@ import 'dart:async';
 import 'package:flutter/services.dart'
     show SystemChrome, SystemUiMode, SystemUiOverlayStyle;
 
+import 'core/edition_theme.dart';
 import 'core/audio.dart';
 import 'core/desktop_window.dart';
 import 'core/packs/pack_install.dart';
 import 'core/fluency/fluency_store.dart';
 import 'core/jank_watch.dart';
 import 'core/l10n.dart';
+import 'core/marks/book_mushaf.dart';
 import 'core/marks/marks_store.dart';
+import 'core/mushaf_edition.dart';
+import 'data/original/mushaf_packs.dart';
 import 'core/perf_log.dart';
 import 'core/profiles.dart';
 import 'core/sync/lww_map.dart';
@@ -71,6 +75,13 @@ Future<void> main() async {
   });
   fluency.bind(marks,
       name: () => lookupAppLocalizations(Locale(settings.language)).mkMe);
+  // Each book its own muṣḥaf (as far as the settings allow).
+  BookMushaf(marks, settings,
+          available: (script) =>
+              [...kGeneratedEditions, ...kOriginalEditions]
+                  .any((e) => e.script == script && mushafEditionOn(e)) &&
+              MushafPacks.available(script))
+      .start();
   unawaited(marks.load().then((_) => sync.start()));
   WidgetsBinding.instance.addPostFrameCallback((_) {
     _warmUpFonts();
@@ -127,7 +138,9 @@ class QiraahArabiyyahApp extends StatelessWidget {
           // of those changes, not on every setting saved.
           child: _Select(
             settings: settings,
-            select: (s) => (s.theme, s.language, s.lite, s.appTheme),
+            // (And the muṣḥaf's look: the app takes its colours.)
+            select: (s) => (s.theme, s.language, s.lite, s.appTheme,
+                editionLookOf(s, lookScript(s))),
             builder: (context) => MaterialApp(
               // onGenerateTitle, not title: this callback is handed a context
               // BELOW the Localizations widget, so l10n is available. Reading
@@ -135,7 +148,7 @@ class QiraahArabiyyahApp extends StatelessWidget {
               onGenerateTitle: (context) => context.l10n.appName,
               debugShowCheckedModeBanner: false,
               scaffoldMessengerKey: rootMessengerKey,
-              theme: buildTheme(settings),
+              theme: appThemeFor(settings),
               // The language comes from the in-app picker, not the device.
               locale: Locale(settings.language),
               localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -143,7 +156,8 @@ class QiraahArabiyyahApp extends StatelessWidget {
               home: const RootScreen(),
               builder: (context, child) =>
                   AnnotatedRegion<SystemUiOverlayStyle>(
-                value: overlayStyleFor(paletteOf(settings.theme)),
+                value: overlayStyleFor(
+                    editionPalette(settings.theme, editionLookOf(settings, lookScript(settings)))),
                 child: Directionality(
                   textDirection: L10n.isRtl(settings.language)
                       ? TextDirection.rtl
@@ -191,6 +205,7 @@ class _SelectState extends State<_Select> {
     super.initState();
     _value = widget.select(widget.settings);
     widget.settings.addListener(_changed);
+    shownMushaf.addListener(_changed);
   }
 
   @override
@@ -211,6 +226,7 @@ class _SelectState extends State<_Select> {
   @override
   void dispose() {
     widget.settings.removeListener(_changed);
+    shownMushaf.removeListener(_changed);
     super.dispose();
   }
 

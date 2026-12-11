@@ -130,6 +130,10 @@ class FollowSession {
     _engine?.setStrict(on);
   }
 
+  /// Whether what's followed reveals hidden words (strict follows it, when
+  /// chosen): set with [strict] by whoever starts it.
+  bool hiding = false;
+
   /// Goes where [elsewhere] says they're reciting.
   void goElsewhere() {
     final w = elsewhere.value, e = _engine;

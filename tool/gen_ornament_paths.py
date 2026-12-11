@@ -14,7 +14,7 @@ uses Inkscape for the paths' bounding boxes.
 import re
 import subprocess
 
-SRC = 'design_handoff_qiraah_flutter/flutter/assets/ornaments/'
+SRC = 'docs/design_handoff/flutter/assets/ornaments/'
 OUT = 'lib/ui/ornaments/paths.dart'
 
 # (file, Dart name, which paths: None for all, or 'border' / 'basmala' of

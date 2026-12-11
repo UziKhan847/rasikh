@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 
 import '../core/keymap.dart';
 import '../core/l10n.dart';
+import '../core/mushaf_edition.dart';
 import '../core/settings.dart';
 import '../core/theme.dart';
 import '../ui/adaptive_sheet.dart';
@@ -21,6 +22,19 @@ Future<void> showKeyboardSheet(BuildContext context, {bool rootNavigator = true}
       ),
     );
 
+/// The muṣḥafs [KeyAction.mushaf1]… choose, in the picker's order.
+final kMushafKeyEditions = [
+  for (final e in [...kGeneratedEditions, ...kOriginalEditions])
+    if (e.script != null) e,
+];
+
+String _mushafKeyLabel(AppLocalizations l, int i) {
+  if (i >= kMushafKeyEditions.length) return l.kaMushafN('—');
+  final e = kMushafKeyEditions[i];
+  final group = kGeneratedEditions.contains(e) ? l.edGenerated : l.edOriginal;
+  return l.kaMushafN('${e.name(l)} · $group');
+}
+
 String keyActionLabel(AppLocalizations l, KeyAction a) => switch (a) {
       KeyAction.nextPage => l.kaNextPage,
       KeyAction.prevPage => l.kaPrevPage,
@@ -34,6 +48,23 @@ String keyActionLabel(AppLocalizations l, KeyAction a) => switch (a) {
       KeyAction.openIndex => l.idxIndex,
       KeyAction.search => l.kaSearch,
       KeyAction.goToPage => l.kaGoToPage,
+      KeyAction.goToJuz => l.kaGoToJuz,
+      KeyAction.bookmarks => l.kaBookmarks,
+      KeyAction.showMarks => l.kaShowMarks,
+      KeyAction.nextMark => l.kaNextMark,
+      KeyAction.prevMark => l.kaPrevMark,
+      KeyAction.nextPaper => l.kaNextPaper,
+      KeyAction.tajwid => l.kaTajwid,
+      KeyAction.nextMushaf => l.kaNextMushaf,
+      KeyAction.mushaf1 => _mushafKeyLabel(l, 0),
+      KeyAction.mushaf2 => _mushafKeyLabel(l, 1),
+      KeyAction.mushaf3 => _mushafKeyLabel(l, 2),
+      KeyAction.mushaf4 => _mushafKeyLabel(l, 3),
+      KeyAction.mushaf5 => _mushafKeyLabel(l, 4),
+      KeyAction.mushaf6 => _mushafKeyLabel(l, 5),
+      KeyAction.repCount => l.kaRepCount,
+      KeyAction.repLess => l.kaRepLess,
+      KeyAction.repReset => l.kaRepReset,
       KeyAction.playPause => l.kaPlayPause,
       KeyAction.markMode => l.tcMark,
       KeyAction.undo => l.mkUndo,
@@ -72,6 +103,7 @@ String keyActionLabel(AppLocalizations l, KeyAction a) => switch (a) {
 
 String mouseActionLabel(AppLocalizations l, MouseAction a) => switch (a) {
       MouseAction.stepMark => l.kaMouseStep,
+      MouseAction.pickWord => l.kaMousePick,
       MouseAction.fluencyStep => l.kaMouseFluency,
       MouseAction.comment => l.kaMouseComment,
       MouseAction.menu => l.kaMouseMenu,

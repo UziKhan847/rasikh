@@ -161,8 +161,9 @@ class SyncEngine extends ChangeNotifier {
     await syncNow();
   }
 
-  Future<Invite> invite(String bookId, BookRole role) =>
-      _backend.createInvite(bookId, role);
+  Future<Invite> invite(String bookId, BookRole role,
+          {ShareLength length = const ShareLength.forever()}) =>
+      _backend.createInvite(bookId, role, length: length);
 
   /// Joins a book by its share code; it becomes the active book.
   Future<void> join(String code) async {
@@ -174,6 +175,10 @@ class SyncEngine extends ChangeNotifier {
   Future<List<BookMember>> members(String bookId) => _backend.members(bookId);
   Future<void> removeMember(String bookId, String userId) =>
       _backend.removeMember(bookId, userId);
+
+  /// When [userId]'s share of [bookId] ends (null: no end).
+  Future<void> setMemberEnd(String bookId, String userId, DateTime? until) =>
+      _backend.setMemberEnd(bookId, userId, until);
 
   Future<void> leave(String bookId) async {
     await _backend.leaveBook(bookId);
@@ -375,8 +380,9 @@ class SyncEngine extends ChangeNotifier {
         }
         for (final (id, err) in res.rejected) {
           // Stale: the pull below brings the newer copy. Anything else won't
-          // succeed on retry; stop resending it.
-          if (err != SyncError.stale) {
+          // succeed on retry; stop resending it. (Repetitions refused by a
+          // server from before them stay to send once it has them.)
+          if (err != SyncError.stale && !(_optional(kind) && err == SyncError.forbidden)) {
             store.markPushed(kind, bookId, id, cu[id]!, null);
           }
         }
@@ -384,7 +390,14 @@ class SyncEngine extends ChangeNotifier {
     }
     for (final kind in Wire.collections) {
       final cursor = store.cursor(bookId, kind);
-      final rows = await _backend.pull(kind, bookId, rewind(cursor));
+      final List<Map<String, dynamic>> rows;
+      try {
+        rows = await _backend.pull(kind, bookId, rewind(cursor));
+      } on SyncException catch (e) {
+        // A server from before this kind: the rest syncs all the same.
+        if (_optional(kind) && e.error == SyncError.forbidden) continue;
+        rethrow;
+      }
       if (rows.isEmpty) continue;
       store.merge(Wire.changeSet(kind, rows), fromServer: true);
       var max = cursor ?? '';
@@ -395,6 +408,10 @@ class SyncEngine extends ChangeNotifier {
       if (max.isNotEmpty) store.setCursor(bookId, kind, max);
     }
   }
+
+  /// Kinds a server from before them doesn't have (it says "not found"):
+  /// skipped there rather than failing the sync.
+  static bool _optional(String kind) => kind == MarkKinds.rep;
 
   @override
   void dispose() {

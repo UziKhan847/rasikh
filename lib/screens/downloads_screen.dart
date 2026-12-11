@@ -1,6 +1,16 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 
 import '../core/audio.dart';
+import '../core/follow/follow_model.dart';
+import '../core/follow/follow_session.dart';
+import '../core/mushaf_edition.dart' show mushafEditionName;
+import '../core/packs/pack_install.dart';
+import '../core/packs/pack_updates.dart';
+import '../core/settings.dart';
+import '../data/original/mushaf_packs.dart';
+import '../data/original/original_atlas.dart';
 import '../core/downloads.dart';
 import '../core/l10n.dart';
 import '../core/responsive.dart';
@@ -9,13 +19,14 @@ import '../data/quran.dart';
 import '../ui/app_icons.dart';
 import '../ui/kit.dart';
 
-/// 📥 Downloads — what's already saved for offline use, and what isn't, for
-/// the two reciters and the word-by-word audio offered for bulk download
-/// (see [downloadableReciters] for why Al-Tunaiji isn't one of them). Every
-/// per-surah download/refresh call here reuses [AyahAudio]/[WbwAudio]
-/// exactly as the reader's own download button does — this screen only adds
-/// the missing "see everything at once, choose what to fetch ahead of time"
-/// layer on top.
+/// 📥 Downloads & storage — everything the app keeps on the device, and the
+/// space it takes: the muṣḥafs, recitation audio (each reciter, word by
+/// word, the word timings), the listening model and Follow's recordings;
+/// each removable. Below, the audio sūrah by sūrah, for the two reciters
+/// and the word-by-word audio offered for bulk download (see
+/// [downloadableReciters] for why Al-Tunaiji isn't one of them). Every
+/// per-surah download/refresh call reuses [AyahAudio]/[WbwAudio] exactly as
+/// the reader's own download button does.
 class DownloadsScreen extends StatefulWidget with DesktopAware {
   const DownloadsScreen({super.key});
 
@@ -31,6 +42,17 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
   int _alafasyBytes = 0;
   int _husaryBytes = 0;
   int _wbwBytes = 0;
+  int _tunaijiBytes = 0;
+  int _timingsBytes = 0;
+  int _recordingsBytes = 0;
+  int _leftoverBytes = 0;
+
+  /// Muṣḥafs: each downloaded one's bytes, and those linked from a folder.
+  Map<String, int> _packs = {};
+  List<String> _linked = [];
+
+  /// The listening model's tiers here, and their bytes.
+  Map<FollowTier, int> _model = {};
   bool _loading = true;
 
   // a single per-surah download in flight, keyed 'kind:surah'
@@ -61,6 +83,35 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
     final ab = await AyahAudio.instance.bytesUsed('alafasy');
     final hb = await AyahAudio.instance.bytesUsed('husary');
     final wb = await WbwAudio.instance.bytesUsed();
+    final tb = await AyahAudio.instance.bytesUsed('tunaiji');
+    final timings = await AyahAudio.instance.timingsBytes();
+    final packs = <String, int>{};
+    final linked = <String>[];
+    for (final script in MushafPacks.scripts) {
+      if (MushafPacks.isDownloaded(script)) {
+        packs[script] = await dirBytes(Directory(PackInstall.dirOf(script)!));
+      } else if (MushafPacks.dirOf(script) != null) {
+        linked.add(script);
+      }
+    }
+    var leftovers = 0;
+    final root = PackInstall.root;
+    if (root != null && Directory(root).existsSync()) {
+      for (final d in Directory(root).listSync()) {
+        final n = d.uri.pathSegments.where((e) => e.isNotEmpty).last;
+        if (d is Directory && (n == '.downloads' || n.startsWith('.unpack-'))) {
+          leftovers += await dirBytes(d);
+        }
+      }
+    }
+    final model = <FollowTier, int>{};
+    var recordings = 0;
+    if (kFollowSupported) {
+      for (final t in await FollowModel.downloaded()) {
+        model[t] = await dirBytes(Directory(await FollowModel.dirOf(t)));
+      }
+      recordings = await FollowRecordings.size();
+    }
     if (!mounted) return;
     setState(() {
       _meta = meta;
@@ -70,6 +121,13 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
       _alafasyBytes = ab;
       _husaryBytes = hb;
       _wbwBytes = wb;
+      _tunaijiBytes = tb;
+      _timingsBytes = timings;
+      _packs = packs;
+      _linked = linked;
+      _leftoverBytes = leftovers;
+      _model = model;
+      _recordingsBytes = recordings;
       _loading = false;
     });
   }
@@ -77,6 +135,7 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
   String _nameFor(String kind) => switch (kind) {
         'alafasy' => context.l10n.afasyName,
         'husary' => context.l10n.husaryName,
+        'tunaiji' => context.l10n.alTunaiji,
         _ => context.l10n.wordByWordLabel,
       };
 
@@ -239,7 +298,7 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: Text(context.l10n.downloads)),
+      appBar: AppBar(title: Text(context.l10n.setStorage)),
       body: SafeArea(
         top: false,
         child: _loading
@@ -253,10 +312,13 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
                     Expanded(
                       child: ListView.builder(
                         padding: const EdgeInsets.fromLTRB(20, 12, 20, 28),
-                        itemCount: _meta!.length + 1,
-                        itemBuilder: (context, i) {
-                          if (i == 0) return _summaryCard(context);
-                          return _surahRow(context, _meta![i - 1]);
+                        itemCount: _meta!.length + 4,
+                        itemBuilder: (context, i) => switch (i) {
+                          0 => _totalCard(context),
+                          1 => _mushafCard(context),
+                          2 => _summaryCard(context),
+                          3 => _listeningAndHeader(context),
+                          _ => _surahRow(context, _meta![i - 4]),
                         },
                       ),
                     ),
@@ -301,14 +363,26 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
         margin: const EdgeInsets.only(bottom: 14),
         padding: const EdgeInsets.all(16),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(context.l10n.downloadsIntro,
-              style: uiStyle(context, size: 14, color: pal(context).ink2, height: 1.5)),
-          const SizedBox(height: 16),
+          _cardTitle(context, context.l10n.stAudio),
           _categoryRow(context, 'alafasy'),
           const Divider(height: 26),
           _categoryRow(context, 'husary'),
           const Divider(height: 26),
           _categoryRow(context, 'wbw'),
+          if (_tunaijiBytes > 0) ...[
+            const Divider(height: 26),
+            _sizeRow(context, context.l10n.alTunaiji, null, _tunaijiBytes,
+                key: 'tunaiji',
+                onRemove: () => AyahAudio.instance.deleteAll('tunaiji')),
+          ],
+          if (_timingsBytes > 0) ...[
+            const Divider(height: 26),
+            _sizeRow(context, context.l10n.stTimings, context.l10n.stTimingsSub,
+                _timingsBytes, key: 'timings', onRemove: () async {
+              await AyahAudio.instance.deleteTimings();
+              await _load();
+            }),
+          ],
           const SizedBox(height: 14),
           Text(context.l10n.tunaijiDownloadNote,
               style: uiStyle(context, size: 12, color: pal(context).ink3)
@@ -446,5 +520,222 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
         ),
       ),
     );
+  }
+
+  // ── the rest of what's stored
+
+  int get _total =>
+      _alafasyBytes +
+      _husaryBytes +
+      _wbwBytes +
+      _tunaijiBytes +
+      _timingsBytes +
+      _packs.values.fold<int>(0, (a, b) => a + b) +
+      _leftoverBytes +
+      _model.values.fold<int>(0, (a, b) => a + b) +
+      _recordingsBytes;
+
+  Widget _cardTitle(BuildContext context, String t) => Padding(
+        padding: const EdgeInsets.only(bottom: 12),
+        child: Text(t, style: uiStyle(context, size: 16, weight: FontWeight.w800)),
+      );
+
+  Widget _totalCard(BuildContext context) => QCard(
+        key: const ValueKey('storage-total'),
+        margin: const EdgeInsets.only(bottom: 14),
+        padding: const EdgeInsets.all(16),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(context.l10n.stTotal(formatBytes(_total)),
+              style: uiStyle(context, size: 17, weight: FontWeight.w800)),
+          const SizedBox(height: 6),
+          Text(context.l10n.setStorageSub,
+              style: uiStyle(context, size: 13, color: pal(context).ink2, height: 1.45)),
+        ]),
+      );
+
+  /// A thing kept: its name, a note, its size, and Remove (asked first).
+  Widget _sizeRow(BuildContext context, String name, String? note, int bytes,
+      {required String key, Future<void> Function()? onRemove, Widget? extra}) {
+    final p = pal(context);
+    return Row(key: ValueKey('storage-$key'), children: [
+      Expanded(
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(name, style: uiStyle(context, size: 14.5, weight: FontWeight.w700)),
+          Text(note == null ? formatBytes(bytes) : '${formatBytes(bytes)} · $note',
+              style: uiStyle(context, size: 12, color: p.ink3)),
+        ]),
+      ),
+      ?extra,
+      if (onRemove != null)
+        IconButton(
+          key: ValueKey('storage-remove-$key'),
+          tooltip: '${context.l10n.mkRemove} — $name',
+          onPressed: _busy ? null : () => _confirmRemove(name, onRemove),
+          icon: Icon(AppIcons.delete, color: p.red),
+        ),
+    ]);
+  }
+
+  Future<void> _confirmRemove(String name, Future<void> Function() remove) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(context.l10n.stRemoveAsk(name)),
+        content: Text(context.l10n.stRemoveBody),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: Text(context.l10n.cancel)),
+          FilledButton(
+              key: const ValueKey('storage-remove-yes'),
+              style: FilledButton.styleFrom(backgroundColor: AppColors.bad),
+              onPressed: () => Navigator.pop(ctx, true),
+              child: Text(context.l10n.mkRemove)),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    await remove();
+    await _load();
+  }
+
+  /// A muṣḥaf removed: the one open goes back to the Madani font's.
+  Future<void> _removePack(String script) async {
+    await PackInstall.remove(script);
+    OriginalAtlas.reset();
+    if (!mounted) return;
+    final s = SettingsScope.of(context);
+    if (s.mushafScript == script) s.update(() => s.mushafScript = 'uthmani');
+  }
+
+  Future<void> _removeLeftovers() async {
+    final root = PackInstall.root;
+    if (root == null || PackUpdates.instance.updating != null) return;
+    for (final d in Directory(root).listSync()) {
+      final n = d.uri.pathSegments.where((e) => e.isNotEmpty).last;
+      if (d is Directory && (n == '.downloads' || n.startsWith('.unpack-'))) {
+        try {
+          await d.delete(recursive: true);
+        } catch (_) {}
+      }
+    }
+  }
+
+  Widget _mushafCard(BuildContext context) {
+    final l = context.l10n;
+    final p = pal(context);
+    final updates = PackUpdates.instance;
+    return ListenableBuilder(
+      listenable: updates,
+      builder: (context, _) => QCard(
+        key: const ValueKey('storage-mushafs'),
+        margin: const EdgeInsets.only(bottom: 14),
+        padding: const EdgeInsets.all(16),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          _cardTitle(context, l.stMushafs),
+          if (_packs.isEmpty && _linked.isEmpty)
+            Text(l.stNoMushafs, style: uiStyle(context, size: 13, color: p.ink3)),
+          for (final (i, e) in _packs.entries.indexed) ...[
+            if (i > 0) const Divider(height: 26),
+            _sizeRow(
+              context,
+              mushafEditionName(l, e.key),
+              [
+                for (final t in PackInstall.installedTiers(e.key).keys)
+                  t == OriginalTier.high ? l.packHigh : l.packLow
+              ].join(', '),
+              e.value,
+              key: 'pack-${e.key}',
+              onRemove: () => _removePack(e.key),
+              extra: switch (updates.available[e.key]) {
+                null => null,
+                final u when updates.updating == u.edition => SizedBox(
+                    width: 22,
+                    height: 22,
+                    child: CircularProgressIndicator(
+                        strokeWidth: 2.4,
+                        color: p.acc,
+                        value: updates.progress == 0 ? null : updates.progress)),
+                final u => TextButton(
+                    key: ValueKey('storage-update-${u.edition}'),
+                    onPressed: updates.updating == null
+                        ? () async {
+                            try {
+                              await updates.install(u);
+                            } catch (_) {
+                              _snack(l.followNetError);
+                            }
+                            await _load();
+                          }
+                        : null,
+                    child: Text(l.packUpdate)),
+              },
+            ),
+          ],
+          for (final script in _linked) ...[
+            if (_packs.isNotEmpty || script != _linked.first) const Divider(height: 26),
+            Row(key: ValueKey('storage-linked-$script'), children: [
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(mushafEditionName(l, script),
+                      style: uiStyle(context, size: 14.5, weight: FontWeight.w700)),
+                  Text(l.stLinked, style: uiStyle(context, size: 12, color: p.ink3)),
+                ]),
+              ),
+              Icon(Icons.folder_open_rounded, size: 20, color: p.ink3),
+            ]),
+          ],
+          if (_leftoverBytes > 0) ...[
+            const Divider(height: 26),
+            _sizeRow(context, l.stLeftovers, null, _leftoverBytes,
+                key: 'leftovers', onRemove: _removeLeftovers),
+          ],
+        ]),
+      ),
+    );
+  }
+
+  /// The listening model and Follow's recordings (where Follow works), then
+  /// the heading of the sūrah list.
+  Widget _listeningAndHeader(BuildContext context) {
+    final l = context.l10n;
+    final s = SettingsScope.of(context);
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      if (kFollowSupported && (_model.isNotEmpty || _recordingsBytes > 0))
+        QCard(
+          key: const ValueKey('storage-listening'),
+          margin: const EdgeInsets.only(bottom: 14),
+          padding: const EdgeInsets.all(16),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            _cardTitle(context, l.stListening),
+            for (final (i, e) in _model.entries.indexed) ...[
+              if (i > 0) const Divider(height: 26),
+              _sizeRow(
+                context,
+                e.key == FollowTier.high ? l.packHigh : l.packLow,
+                l.stListeningSub,
+                e.value,
+                key: 'model-${e.key.name}',
+                // Nothing may be using it: Follow stops first.
+                onRemove: () async {
+                  if (FollowSession.instance.active) await FollowSession.instance.stop();
+                  await FollowModel.remove(e.key);
+                  if (s.followTier == e.key.name) s.update(() => s.followTier = null);
+                },
+              ),
+            ],
+            if (_recordingsBytes > 0) ...[
+              if (_model.isNotEmpty) const Divider(height: 26),
+              _sizeRow(context, l.stRecordings, null, _recordingsBytes,
+                  key: 'recordings', onRemove: FollowRecordings.deleteAll),
+            ],
+          ]),
+        ),
+      Padding(
+        padding: const EdgeInsets.fromLTRB(4, 4, 4, 10),
+        child: Text(l.stBySurah,
+            style: uiStyle(context, size: 13, weight: FontWeight.w700, color: pal(context).ink3)),
+      ),
+    ]);
   }
 }

@@ -86,12 +86,15 @@ Future<void> _writeComment(BuildContext context, WordRef ref, MarkingController 
 /// With [to], the words [ref]…[to] dragged over: a kind marks them all as one
 /// mark, a fluency mark goes on each, a comment is a note over them all, and
 /// copying takes them all (hearing, the bookmark: the first; no sheet).
+/// With [pair], words picked one by one (Ctrl and clicks), [ref] among
+/// them: the same, but a kind marks only them, nothing between.
 /// [onClosed] hears when the menu goes, whatever was chosen.
 Future<void> showWordMenu(
   BuildContext context,
   Offset at, {
   required WordRef ref,
   WordRef? to,
+  List<WordRef>? pair,
   VoidCallback? onClosed,
   required String script,
   String? sessionId,
@@ -107,14 +110,17 @@ Future<void> showWordMenu(
   final mp = markPaletteFor(p, mono: SettingsScope.of(context).appTheme == 'mono');
   final book = store?.ready == true ? store!.ensureActiveBook(l.mkMe) : null;
   final canMark = book != null && book.myRole.canMark;
-  final span = to != null && to.key != ref.key;
-  // The words dragged over, in reading order.
-  final words = !span
-      ? [ref]
-      : (Mark(id: '', bookId: '', ref: ref, to: to, type: MarkType.mistake,
-                  authorId: '', createdAt: 0, clientUpdated: 0)
-              .spanWords(MarksStore.ayahWords) ??
-          [ref, to]);
+  final paired = pair != null && {for (final w in pair) w.key}.length > 1;
+  final span = paired || (to != null && to.key != ref.key);
+  // The words dragged over (or picked), in reading order.
+  final words = paired
+      ? ({for (final w in pair) w.key: w}.values.toList()..sort())
+      : !span
+          ? [ref]
+          : (Mark(id: '', bookId: '', ref: ref, to: to, type: MarkType.mistake,
+                      authorId: '', createdAt: 0, clientUpdated: 0)
+                  .spanWords(MarksStore.ayahWords) ??
+              [ref, to!]);
   final on = book == null || span
       ? const <MarkType>{}
       : {for (final m in store!.marksAt(book.id, ref)) if (!store.isFixed(m)) m.type};
@@ -162,7 +168,8 @@ Future<void> showWordMenu(
       if (fluency != null) ...[
         for (final (k, label, i) in [
           (FluencyKind.word, l.flSlow, AppIcons.bolt),
-          (FluencyKind.pair, l.flPair, AppIcons.link),
+          // Picked words aren't side by side: no pairing each with the next.
+          if (!paired) (FluencyKind.pair, l.flPair, AppIcons.link),
           (FluencyKind.chunk, l.flChunk, AppIcons.shapeStack),
         ])
           row('fl:${k.name}', icon(i), label,
@@ -206,7 +213,10 @@ Future<void> showWordMenu(
         if (t == null || t.trim().isEmpty || !context.mounted) return;
         text = t.trim();
       }
-      final op = store!.addMark(book.id, first, type, sessionId: sessionId, to: last, comment: text);
+      final op = paired
+          ? store!.addMark(book.id, first, type,
+              sessionId: sessionId, also: words.skip(1).toList(), comment: text)
+          : store!.addMark(book.id, first, type, sessionId: sessionId, to: last, comment: text);
       onEdit(op);
       if (type == MarkType.mutashabih) {
         final id = op.changes.single.$2;

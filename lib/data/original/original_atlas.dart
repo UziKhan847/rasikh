@@ -598,11 +598,14 @@ Map<int, (int, int, int, int)> _headerBoxes(List<SpriteRecord> sprites,
   for (final q in instances) {
     final s = shared[q.shared];
     if (s.kind != SharedKind.border || (q.id >> 16) & 0xF != _border) continue;
+    // (A frame in pieces: all of them.)
+    final (x0, y0, x1, y1) = q.bounds(s);
+    final b = boxes[q.id];
     boxes[q.id] = (
-      q.x.floor(),
-      q.y.floor(),
-      (q.x + s.width * q.scale).ceil(),
-      (q.y + s.height * q.scale).ceil(),
+      math.min(b?.$1 ?? x0.floor(), x0.floor()),
+      math.min(b?.$2 ?? y0.floor(), y0.floor()),
+      math.max(b?.$3 ?? x1.ceil(), x1.ceil()),
+      math.max(b?.$4 ?? y1.ceil(), y1.ceil()),
     );
   }
   if (boxes.isNotEmpty) return boxes;
@@ -649,6 +652,9 @@ class OriginalPageData {
   /// Whether the set has tajwīd colours to show.
   late final bool coloured;
   late final Float32List pageX, pageY, sharedX, sharedY, sharedScale;
+
+  /// A shared sprite's turn: its RSTransform's ssin ([sharedScale] its scos).
+  late final Float32List sharedSin;
   late final Int32List pageToken, sharedToken, pageRow, sharedRow;
 
   /// The token whose hiding hides each page sprite: its own, but for a
@@ -765,14 +771,17 @@ class OriginalPageData {
         cleanSigns && switch ((id >> 16) & 0xF) { sajdah || hizb => true, _ => false };
     final groups = atlas.reader.hasGroups;
     // Without the margins, the lines alone: not the page's own furniture
-    // (sūrah 0) either, such as the last page's closing duʿāʾ.
+    // (sūrah 0) either, unless it stands in the lines (the last page's
+    // closing duʿāʾ, under its last sūrah).
     final shared = atlas.reader.shared;
     // (A set with its banners' frames shared needn't take them from the
     // page's border.)
     final allSprites = [
       if (!margins && groups && shared.isEmpty) ..._headerFrames(manifest.sprites),
       for (final r in manifest.sprites)
-        if (margins || (PageGroup.inLines(r.group) && r.id & 0x7F != 0)) r,
+        if (margins ||
+            (PageGroup.inLines(r.group) && (r.id & 0x7F != 0 || r.group == PageGroup.surah)))
+          r,
     ];
     final sprites = [for (final r in allSprites) if (!isSign(r.id)) r];
     final signs = [for (final r in allSprites) if (isSign(r.id)) r];
@@ -796,13 +805,16 @@ class OriginalPageData {
     final headers = groups
         ? _headerBoxes(manifest.sprites, manifest.instances, shared).values.toList()
         : const <(int, int, int, int)>[];
-    int? headerRow(SpriteRecord r) {
-      if (r.group != PageGroup.surah && r.group != PageGroup.border) return null;
-      final cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+    int? headerRowAt(double cx, double cy) {
       for (final (x0, y0, x1, y1) in headers) {
         if (cx >= x0 && cx <= x1 && cy >= y0 && cy <= y1) return rowOf((y0 + y1) / 2 + dy);
       }
       return null;
+    }
+
+    int? headerRow(SpriteRecord r) {
+      if (r.group != PageGroup.surah && r.group != PageGroup.border) return null;
+      return headerRowAt(r.left + r.width / 2, r.top + r.height / 2);
     }
     final apart = <int>[];
     for (var i = 0; i < n; i++) {
@@ -847,16 +859,18 @@ class OriginalPageData {
       if (inLine != null && inLine.isNotEmpty) pageHideToken[i] = inLine.reduce(math.min);
     }
 
-    // The page's frame and rules only with its margins.
+    // The page's frame and rules (its header and footer's numbers) only
+    // with its margins.
     final instances = [
       for (final q in manifest.instances)
-        if (margins || shared[q.shared].kind != SharedKind.pageFrame) q,
+        if (margins || PageGroup.inLines(q.group)) q,
     ];
     final m = instances.length + signs.length;
     sharedRects = Float32List(m * 4);
     sharedX = Float32List(m);
     sharedY = Float32List(m);
     sharedScale = Float32List(m);
+    sharedSin = Float32List(m);
     sharedToken = Int32List(m);
     sharedRow = Int32List(m);
     sharedOrnament = Uint8List(m);
@@ -866,10 +880,12 @@ class OriginalPageData {
     for (final e in instances.indexed) {
       final (i, q) = e;
       final s = shared[q.shared];
+      final (_, top, _, bottom) = q.bounds(s);
       if (s.kind == SharedKind.ayahFrame) {
-        frameRow[q.id] = rowOf(q.y + dy + s.height * q.scale / 2);
+        frameRow[q.id] = rowOf((top + bottom) / 2 + dy);
       }
-      sharedScale[i] = q.scale;
+      sharedScale[i] = q.scos;
+      sharedSin[i] = q.ssin;
       final c = classic ? atlas.classicCircle : null;
       if (c != null && s.kind == SharedKind.ayahFrame) {
         // The classic circle, its opening where the frame's is: the digits
@@ -883,10 +899,10 @@ class OriginalPageData {
         sharedY[i] = q.y + dy + (c.cy - c.h / 2) * q.scale;
       } else {
         sharedRects
-          ..[i * 4] = s.sprX.toDouble()
-          ..[i * 4 + 1] = s.sprY.toDouble()
-          ..[i * 4 + 2] = (s.sprX + s.width).toDouble()
-          ..[i * 4 + 3] = (s.sprY + s.height).toDouble();
+          ..[i * 4] = s.sprX
+          ..[i * 4 + 1] = s.sprY
+          ..[i * 4 + 2] = s.sprX + s.width
+          ..[i * 4 + 3] = s.sprY + s.height;
         sharedX[i] = q.x + dx;
         sharedY[i] = q.y + dy;
       }
@@ -900,13 +916,20 @@ class OriginalPageData {
     for (final e in instances.indexed) {
       final (i, q) = e;
       final s = shared[q.shared];
-      final row = frameRow[q.id] ?? rowOf(q.y + dy + s.height * q.scale / 2);
+      final (left, top, right, bottom) = q.bounds(s);
+      // (A banner's frame in pieces: all on its box's line.)
+      final row = frameRow[q.id] ??
+          (q.group == PageGroup.surah ? headerRowAt((left + right) / 2, (top + bottom) / 2) : null) ??
+          rowOf((top + bottom) / 2 + dy);
       sharedRow[i] = row;
       final token = tokenOf(q.id);
       sharedToken[i] = token;
       if (token >= 0) {
-        place(token, sharedX[i],
-            sharedX[i] + (sharedRects[i * 4 + 2] - sharedRects[i * 4]) * q.scale, row);
+        // (The classic circle: its own width, where the frame's was.)
+        final circle = classic && atlas.classicCircle != null && s.kind == SharedKind.ayahFrame;
+        final x0 = circle ? sharedX[i] : left + dx;
+        place(token, x0,
+            circle ? x0 + (sharedRects[i * 4 + 2] - sharedRects[i * 4]) * q.scale : right + dx, row);
       }
     }
     // The signs, centred where the print's stood, on the same word and line.
@@ -936,11 +959,12 @@ class OriginalPageData {
         top = math.min(top, pageY[i]);
         bottom = math.max(bottom, pageY[i] + pageRects[i * 4 + 3] - pageRects[i * 4 + 1]);
       }
-      for (final (i, q) in instances.indexed) {
-        if (shared[q.shared].kind != SharedKind.border) continue;
-        top = math.min(top, sharedY[i]);
-        bottom = math.max(
-            bottom, sharedY[i] + (sharedRects[i * 4 + 3] - sharedRects[i * 4 + 1]) * q.scale);
+      for (final q in instances) {
+        final s = shared[q.shared];
+        if (s.kind != SharedKind.border) continue;
+        final (_, t, _, b) = q.bounds(s);
+        top = math.min(top, t + dy);
+        bottom = math.max(bottom, b + dy);
       }
       overTop = -top;
       overBottom = bottom - frameH;

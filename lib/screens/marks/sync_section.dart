@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:intl/intl.dart' show DateFormat;
 import 'package:share_plus/share_plus.dart';
 
 import '../../core/accounts.dart';
@@ -126,40 +127,126 @@ class SyncSection extends StatelessWidget {
 /// In one go: what they may do, the book synced, and their code.
 Future<void> shareBook(
     BuildContext context, SyncEngine sync, String bookId) async {
-  final l = context.l10n;
-  final role = await showDialog<BookRole>(
+  final s = SettingsScope.maybeOf(context);
+  final picked = await showDialog<(BookRole, ShareLength)>(
     context: context,
-    builder: (d) => SimpleDialog(
+    builder: (d) => _ShareDialog(initial: ShareLength.ofSetting(s?.shareLength ?? 'forever')),
+  );
+  if (picked == null || !context.mounted) return;
+  final (role, length) = picked;
+  var ok = false;
+  await _guard(context, () async {
+    await sync.enableSync(bookId);
+    ok = sync.store.book(bookId)?.synced ?? false;
+  });
+  if (ok && context.mounted) await _invite(context, sync, bookId, role, length);
+}
+
+/// A date as the app shows it (12 Mar 2027).
+String shareDate(BuildContext context, DateTime d) =>
+    DateFormat.yMMMd(Localizations.localeOf(context).toString()).format(d.toLocal());
+
+/// What a share length is called: "Until I stop it", "1 month", "Until 12 Mar 2027".
+String shareLengthLabel(BuildContext context, ShareLength x) {
+  final l = context.l10n;
+  if (x.until != null) return l.shUntil(shareDate(context, x.until!));
+  return switch (x.days) {
+    <= 0 => l.shForever,
+    7 => l.shWeek,
+    30 => l.shMonth,
+    90 => l.sh3Months,
+    final n => l.shUntil(shareDate(context, DateTime.now().add(Duration(days: n)))),
+  };
+}
+
+/// The lengths offered, before "Until a date…".
+const kShareLengths = [
+  ShareLength.forever(),
+  ShareLength.days(7),
+  ShareLength.days(30),
+  ShareLength.days(90),
+];
+
+/// A day to share until (the end of it), from tomorrow on.
+Future<DateTime?> pickShareEnd(BuildContext context, {DateTime? initial}) async {
+  final now = DateTime.now();
+  final first = DateTime(now.year, now.month, now.day + 1);
+  final d = await showDatePicker(
+    context: context,
+    firstDate: first,
+    lastDate: DateTime(now.year + 10, now.month, now.day),
+    initialDate: initial != null && initial.isAfter(first) ? initial : first,
+  );
+  return d == null ? null : DateTime(d.year, d.month, d.day, 23, 59);
+}
+
+/// Sharing a book: to read, or to read and mark; and for how long.
+class _ShareDialog extends StatefulWidget {
+  final ShareLength initial;
+  const _ShareDialog({required this.initial});
+  @override
+  State<_ShareDialog> createState() => _ShareDialogState();
+}
+
+class _ShareDialogState extends State<_ShareDialog> {
+  late ShareLength _length = widget.initial;
+
+  @override
+  Widget build(BuildContext context) {
+    final l = context.l10n;
+    final p = pal(context);
+    final custom = !kShareLengths.contains(_length);
+    return SimpleDialog(
       title: Text(l.mkShareStudent),
       children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(24, 0, 24, 4),
+          child: Text(l.shLength, style: uiStyle(context, size: 12.5, color: p.ink3)),
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 20),
+          child: Wrap(spacing: 8, runSpacing: 6, children: [
+            for (final x in kShareLengths)
+              ChoiceChip(
+                key: ValueKey('share-length-${x.days}'),
+                label: Text(shareLengthLabel(context, x)),
+                selected: _length == x,
+                onSelected: (_) => setState(() => _length = x),
+              ),
+            ChoiceChip(
+              key: const ValueKey('share-length-date'),
+              label: Text(custom ? shareLengthLabel(context, _length) : l.shPickDate),
+              selected: custom,
+              onSelected: (_) async {
+                final d = await pickShareEnd(context, initial: _length.until);
+                if (d != null && mounted) setState(() => _length = ShareLength.until(d));
+              },
+            ),
+          ]),
+        ),
+        const SizedBox(height: 8),
+        const Divider(height: 12),
         for (final (r, title, sub) in [
           (BookRole.checker, l.mkRoleChecker, l.mkRoleCheckerSub),
           (BookRole.listener, l.mkRoleListener, l.mkRoleListenerSub),
         ])
           SimpleDialogOption(
             key: ValueKey('share-${r.name}'),
-            onPressed: () => Navigator.pop(d, r),
+            onPressed: () => Navigator.pop(context, (r, _length)),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(title, style: uiStyle(d, size: 15, weight: FontWeight.w600)),
-              Text(sub, style: uiStyle(d, size: 13, color: pal(d).ink3)),
+              Text(title, style: uiStyle(context, size: 15, weight: FontWeight.w600)),
+              Text(sub, style: uiStyle(context, size: 13, color: p.ink3)),
             ]),
           ),
       ],
-    ),
-  );
-  if (role == null || !context.mounted) return;
-  var ok = false;
-  await _guard(context, () async {
-    await sync.enableSync(bookId);
-    ok = sync.store.book(bookId)?.synced ?? false;
-  });
-  if (ok && context.mounted) await _invite(context, sync, bookId, role);
+    );
+  }
 }
 
 Future<void> _invite(BuildContext context, SyncEngine sync, String bookId,
-    BookRole role) async {
+    BookRole role, ShareLength length) async {
   try {
-    final inv = await sync.invite(bookId, role);
+    final inv = await sync.invite(bookId, role, length: length);
     if (!context.mounted) return;
     final code = '${inv.code.substring(0, 4)}-${inv.code.substring(4)}';
     await showDialog<void>(
@@ -174,6 +261,11 @@ Future<void> _invite(BuildContext context, SyncEngine sync, String bookId,
           Text(d.l10n.mkInviteCodeSub,
               textAlign: TextAlign.center,
               style: uiStyle(d, size: 13, color: pal(d).ink3)),
+          const SizedBox(height: 6),
+          Text(d.l10n.shCodeLength(shareLengthLabel(d, inv.length)),
+              key: const ValueKey('share-code-length'),
+              textAlign: TextAlign.center,
+              style: uiStyle(d, size: 13, color: pal(d).ink2)),
         ]),
         actions: [
           TextButton(
@@ -285,7 +377,9 @@ class _AccountFormState extends State<_AccountForm> {
       setState(() => _error = context.l10n.mkUsernameRule);
       return;
     }
-    if (_pass.text.length < 8) {
+    // New passwords: at least 10 (as the server asks); older accounts'
+    // 8-character ones still sign in.
+    if (_pass.text.length < (_signUp ? 10 : 8)) {
       setState(() => _error = context.l10n.mkPasswordShort);
       return;
     }
@@ -611,6 +705,17 @@ class AccountScreen extends StatelessWidget {
             chevron: true,
             onTap: () => showOverlayScreen(context, const BooksScreen()),
           ),
+          QRow(
+            key: const ValueKey('share-default'),
+            title: l.shDefault,
+            subtitle: l.shDefaultSub,
+            leading: Icon(AppIcons.link, color: p.ink3),
+            control: Text(
+                shareLengthLabel(
+                    context, ShareLength.ofSetting(SettingsScope.of(context).shareLength)),
+                style: uiStyle(context, size: 13.5, color: p.ink2)),
+            onTap: () => _pickShareDefault(context),
+          ),
         ]),
         const SizedBox(height: 10),
         Text(l.acSync, style: uiStyle(context, size: 12.5, color: p.ink3)),
@@ -665,6 +770,42 @@ class MembersScreen extends StatefulWidget {
 class _MembersScreenState extends State<MembersScreen> {
   Future<List<BookMember>>? _members;
 
+  /// The owner's choices for [m]: how long from today (or no end, or a
+  /// date), or out now.
+  Widget _memberMenu(BuildContext context, SyncEngine sync, String bookId, BookMember m) {
+    final l = context.l10n;
+    Future<void> end(DateTime? until) async {
+      await _guard(context, () => sync.setMemberEnd(bookId, m.id, until));
+      if (mounted) setState(() => _members = sync.members(bookId));
+    }
+
+    return PopupMenuButton<Object>(
+      key: ValueKey('member-menu-${m.id}'),
+      tooltip: l.shChangeEnd,
+      icon: Icon(AppIcons.more, color: pal(context).ink3, size: 20),
+      onSelected: (v) async {
+        if (v == 'remove') {
+          await _guard(context, () => sync.removeMember(bookId, m.id));
+          if (mounted) setState(() => _members = sync.members(bookId));
+        } else if (v == 'date') {
+          final d = await pickShareEnd(context, initial: m.until);
+          if (d != null) await end(d);
+        } else if (v is ShareLength) {
+          await end(v.endFrom(DateTime.now()));
+        }
+      },
+      itemBuilder: (_) => [
+        PopupMenuItem<Object>(enabled: false, child: Text(l.shChangeEnd)),
+        for (final x in kShareLengths)
+          PopupMenuItem<Object>(value: x, child: Text(shareLengthLabel(context, x))),
+        PopupMenuItem<Object>(value: 'date', child: Text(l.shPickDate)),
+        const PopupMenuDivider(),
+        PopupMenuItem<Object>(
+            key: ValueKey('member-remove-${m.id}'), value: 'remove', child: Text(l.shEndNow)),
+      ],
+    );
+  }
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -694,20 +835,26 @@ class _MembersScreenState extends State<MembersScreen> {
           return QGroup(children: [
             for (final m in list)
               QRow(
-                title: m.displayName.isEmpty ? m.username : m.displayName,
-                subtitle: '@${m.username} · ${switch (m.role) {
-                  BookRole.owner => context.l10n.mkOwner,
-                  BookRole.listener => context.l10n.mkListener,
-                  BookRole.checker => context.l10n.mkChecker,
-                }}',
+                // Another member's username is the owner's to see.
+                title: m.displayName.isNotEmpty
+                    ? m.displayName
+                    : m.username.isNotEmpty
+                    ? m.username
+                    : '—',
+                subtitle: [
+                  if (m.username.isNotEmpty) '@${m.username}',
+                  switch (m.role) {
+                    BookRole.owner => context.l10n.mkOwner,
+                    BookRole.listener => context.l10n.mkListener,
+                    BookRole.checker => context.l10n.mkChecker,
+                  },
+                  if (m.role != BookRole.owner)
+                    m.until == null
+                        ? context.l10n.shNoEnd
+                        : context.l10n.shEnds(shareDate(context, m.until!)),
+                ].join(' · '),
                 control: owner && m.role != BookRole.owner
-                    ? TextButton(
-                        onPressed: () async {
-                          await _guard(context,
-                              () => sync.removeMember(book.id, m.id));
-                          setState(() => _members = sync.members(book.id));
-                        },
-                        child: Text(context.l10n.mkRemove))
+                    ? _memberMenu(context, sync, book.id, m)
                     : null,
               ),
           ]);
@@ -722,4 +869,27 @@ class _MembersScreenState extends State<MembersScreen> {
       ],
     ]);
   }
+}
+
+/// The default length for sharing (a set date makes no sense as a default).
+Future<void> _pickShareDefault(BuildContext context) async {
+  final s = SettingsScope.of(context);
+  final cur = ShareLength.ofSetting(s.shareLength);
+  final v = await showDialog<ShareLength>(
+    context: context,
+    builder: (d) => SimpleDialog(
+      title: Text(d.l10n.shDefault),
+      children: [
+        for (final x in kShareLengths)
+          QRadioRow(
+            key: ValueKey('share-default-${x.days}'),
+            title: shareLengthLabel(d, x),
+            selected: x == cur,
+            onTap: () => Navigator.pop(d, x),
+          ),
+      ],
+    ),
+  );
+  if (v == null) return;
+  s.update(() => s.shareLength = v.forever ? 'forever' : '${v.days}');
 }

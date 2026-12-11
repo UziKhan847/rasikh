@@ -1,8 +1,9 @@
-// Shared constants for the mushaf binary manifest (MUSF versions 2 and 3).
+// Shared constants for the mushaf binary manifest (MUSF versions 2 to 4).
 //
 // Version 3 = version 2 + one byte per page sprite: its LAYER (0 black ink,
 // 1..8 a tajwīd rule, 9..11 the sūrah header's green, gold and labels).
-// Readers accept both.
+// Version 4 = version 3 with turned instances, each with its group (below).
+// Readers accept all three.
 //
 // One file per quality tier: <tier>/mushaf_manifest.bin. It describes
 //   * the SHARED atlas (<tier>/shared.webp): shapes that repeat across the
@@ -59,12 +60,27 @@
 //      +8  i16 x        top-left of the sprite on the page, in 1/4 px
 //      +10 i16 y
 //   Draw with RSTransform(scos: scale, ssin: 0, tx: x/4, ty: y/4).
+//
+//   v4: SHARED TABLE — sharedCount x 20 (its rects to a fraction of a
+//   texel: a rule is a long line's rect cut to its length, a frame's piece
+//   its exact part)
+//      +0 f32 sprX  +4 f32 sprY  +8 f32 W  +12 f32 H
+//      +16 u8 kind  +17 u8 value  +18 u8 atlas  +19 u8 reserved
+//
+//   v4: INSTANCES — instanceCount x 16 (instance size says which)
+//      +0  u32 id       +4 u16 shared
+//      +6  i16 scos     +8 i16 ssin      (value / 16384: a turn and a scale)
+//      +10 i16 x        +12 i16 y        (where the sprite's top-left corner
+//                                         goes, in 1/4 px)
+//      +14 u8 group     ([PageGroup]: a v3 set's are text, its page frame's
+//                        border)          +15 u8 reserved
+//   Draw with RSTransform(scos, ssin, x/4, y/4).
 
 import 'dart:typed_data';
 
 const int kMushafManifestMagic = 0x4D555346; // 'MUSF'
 /// The versions read.
-const Set<int> kMushafManifestVersions = {2, 3};
+const Set<int> kMushafManifestVersions = {2, 3, 4};
 
 const int kHeaderSize = 32;
 const int kSharedEntrySize = 12;
@@ -72,6 +88,7 @@ const int kPageEntrySize = 24;
 const int kRecordSize = 16; // v2
 const int kRecordSizeV3 = 18; // + layer + reserved
 const int kInstanceSize = 12;
+const int kInstanceSizeV4 = 16; // turned, with its group
 
 const int kFlagHasIds = 1 << 0;
 const int kFlagHasPageSize = 1 << 1;
@@ -84,6 +101,10 @@ const int kFlagHasColourShared = 1 << 5;
 
 const double kInstanceScaleOne = 32768;
 const double kInstancePosUnits = 4;
+const int kSharedEntrySizeV4 = 20; // its rect in f32
+
+/// v4: scos and ssin's 1.
+const double kInstanceTurnOne = 16384;
 
 const Endian kMushafManifestEndian = Endian.little;
 

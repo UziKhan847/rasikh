@@ -4,6 +4,18 @@ import 'package:flutter_svg/flutter_svg.dart';
 import '../core/theme.dart';
 import 'kit.dart';
 
+/// [c], lighter in the middle (a little above it) and darker at the edge.
+RadialGradient _lit(Color c) => RadialGradient(
+      center: const Alignment(0, -0.12),
+      radius: 0.85,
+      colors: [
+        Color.lerp(c, const Color(0xFFFFFFFF), .12)!,
+        c,
+        Color.lerp(c, const Color(0xFF000000), .38)!,
+      ],
+      stops: const [0, .55, 1],
+    );
+
 /// The app's calligraphy (the launcher icon's) on its green tile, tinted
 /// [glyph]. It's taller than wide: [inset] is its margin top and bottom.
 class AppLogoTile extends StatelessWidget {
@@ -26,8 +38,9 @@ class AppLogoTile extends StatelessWidget {
         width: size,
         height: size,
         padding: EdgeInsets.all(inset),
+        // Lit from the middle, as the launcher icon is.
         decoration: BoxDecoration(
-          color: background ?? pal(context).hero,
+          gradient: _lit(background ?? pal(context).hero),
           borderRadius: BorderRadius.circular(radius),
         ),
         child: SvgPicture.asset('assets/brand/rasikh_icon.svg',

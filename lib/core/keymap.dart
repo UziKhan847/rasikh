@@ -16,8 +16,13 @@ enum KeyAction {
   openIndex(KeyGroup.pages),
   search(KeyGroup.pages),
   goToPage(KeyGroup.pages),
+  goToJuz(KeyGroup.pages),
+  bookmarks(KeyGroup.pages),
   playPause(KeyGroup.pages),
   markMode(KeyGroup.marks),
+  showMarks(KeyGroup.marks),
+  nextMark(KeyGroup.marks),
+  prevMark(KeyGroup.marks),
   undo(KeyGroup.marks),
   redo(KeyGroup.marks),
   pen1(KeyGroup.marks),
@@ -30,6 +35,15 @@ enum KeyAction {
   zoomReset(KeyGroup.view),
   fullscreen(KeyGroup.view),
   darkMode(KeyGroup.view),
+  nextPaper(KeyGroup.view),
+  tajwid(KeyGroup.view),
+  nextMushaf(KeyGroup.view),
+  mushaf1(KeyGroup.view),
+  mushaf2(KeyGroup.view),
+  mushaf3(KeyGroup.view),
+  mushaf4(KeyGroup.view),
+  mushaf5(KeyGroup.view),
+  mushaf6(KeyGroup.view),
   settings(KeyGroup.view),
   export(KeyGroup.view),
   shortcuts(KeyGroup.view),
@@ -47,6 +61,9 @@ enum KeyAction {
   reviewRepeat(KeyGroup.review),
   reviewRepeatVerse(KeyGroup.review),
   reviewFix(KeyGroup.review),
+  repCount(KeyGroup.review),
+  repLess(KeyGroup.review),
+  repReset(KeyGroup.review),
   fluencyInstant(KeyGroup.review),
   fluencySlow(KeyGroup.review),
   fluencyWrong(KeyGroup.review);
@@ -101,6 +118,8 @@ class KeyCombo {
       LogicalKeyboardKey.backspace => 'Backspace',
       LogicalKeyboardKey.numpadAdd => 'Num +',
       LogicalKeyboardKey.numpadSubtract => 'Num −',
+      LogicalKeyboardKey.enter => 'Enter',
+      LogicalKeyboardKey.numpadEnter => 'Num Enter',
       _ => key.keyLabel.isEmpty ? '#${key.keyId}' : key.keyLabel,
     };
     return [if (ctrl) 'Ctrl', if (alt) 'Alt', if (shift) 'Shift', name].join('+');
@@ -136,8 +155,13 @@ const Map<KeyAction, List<KeyCombo>> kDefaultKeys = {
   KeyAction.openIndex: [KeyCombo(LogicalKeyboardKey.keyI)],
   KeyAction.search: [KeyCombo(LogicalKeyboardKey.keyF, ctrl: true)],
   KeyAction.goToPage: [KeyCombo(LogicalKeyboardKey.keyG, ctrl: true)],
+  KeyAction.goToJuz: [KeyCombo(LogicalKeyboardKey.keyG, ctrl: true, shift: true)],
+  KeyAction.bookmarks: [KeyCombo(LogicalKeyboardKey.keyB, shift: true)],
   KeyAction.playPause: [KeyCombo(_space)],
   KeyAction.markMode: [KeyCombo(LogicalKeyboardKey.keyM)],
+  KeyAction.showMarks: [KeyCombo(LogicalKeyboardKey.keyM, shift: true)],
+  KeyAction.nextMark: [KeyCombo(LogicalKeyboardKey.keyJ)],
+  KeyAction.prevMark: [KeyCombo(LogicalKeyboardKey.keyK)],
   KeyAction.undo: [KeyCombo(LogicalKeyboardKey.keyZ, ctrl: true)],
   KeyAction.redo: [
     KeyCombo(LogicalKeyboardKey.keyY, ctrl: true),
@@ -162,6 +186,15 @@ const Map<KeyAction, List<KeyCombo>> kDefaultKeys = {
   KeyAction.zoomReset: [KeyCombo(LogicalKeyboardKey.digit0, ctrl: true)],
   KeyAction.fullscreen: [KeyCombo(LogicalKeyboardKey.f11)],
   KeyAction.darkMode: [KeyCombo(LogicalKeyboardKey.keyT)],
+  KeyAction.nextPaper: [KeyCombo(LogicalKeyboardKey.keyT, shift: true)],
+  KeyAction.tajwid: [KeyCombo(LogicalKeyboardKey.keyC)],
+  KeyAction.nextMushaf: [KeyCombo(LogicalKeyboardKey.keyM, ctrl: true, shift: true)],
+  KeyAction.mushaf1: [KeyCombo(LogicalKeyboardKey.digit1, alt: true)],
+  KeyAction.mushaf2: [KeyCombo(LogicalKeyboardKey.digit2, alt: true)],
+  KeyAction.mushaf3: [KeyCombo(LogicalKeyboardKey.digit3, alt: true)],
+  KeyAction.mushaf4: [KeyCombo(LogicalKeyboardKey.digit4, alt: true)],
+  KeyAction.mushaf5: [KeyCombo(LogicalKeyboardKey.digit5, alt: true)],
+  KeyAction.mushaf6: [KeyCombo(LogicalKeyboardKey.digit6, alt: true)],
   KeyAction.settings: [KeyCombo(LogicalKeyboardKey.comma, ctrl: true)],
   KeyAction.export: [KeyCombo(LogicalKeyboardKey.keyE, ctrl: true)],
   KeyAction.shortcuts: [
@@ -183,13 +216,19 @@ const Map<KeyAction, List<KeyCombo>> kDefaultKeys = {
   KeyAction.reviewRepeat: [KeyCombo(LogicalKeyboardKey.keyR)],
   KeyAction.reviewRepeatVerse: [KeyCombo(LogicalKeyboardKey.keyR, shift: true)],
   KeyAction.reviewFix: [KeyCombo(LogicalKeyboardKey.keyF)],
+  KeyAction.repCount: [
+    KeyCombo(LogicalKeyboardKey.enter),
+    KeyCombo(LogicalKeyboardKey.numpadEnter),
+  ],
+  KeyAction.repLess: [KeyCombo(LogicalKeyboardKey.enter, shift: true)],
+  KeyAction.repReset: [KeyCombo(_back, ctrl: true)],
   KeyAction.fluencyInstant: [KeyCombo(LogicalKeyboardKey.digit1)],
   KeyAction.fluencySlow: [KeyCombo(LogicalKeyboardKey.digit2)],
   KeyAction.fluencyWrong: [KeyCombo(LogicalKeyboardKey.digit3)],
 };
 
 /// What a mouse can do. [zoom] goes by the wheel; the rest by a button.
-enum MouseAction { stepMark, fluencyStep, comment, menu, nextPage, prevPage, zoom, pan }
+enum MouseAction { stepMark, pickWord, fluencyStep, comment, menu, nextPage, prevPage, zoom, pan }
 
 /// A mouse button (or the wheel: [scroll]) and the keys held with it.
 class MouseCombo {
@@ -243,6 +282,8 @@ class MouseCombo {
 
 const Map<MouseAction, MouseCombo> kDefaultMouse = {
   MouseAction.stepMark: MouseCombo(kPrimaryButton, shift: true),
+  // Held while clicking words apart; let go: one mark over them.
+  MouseAction.pickWord: MouseCombo(kPrimaryButton, ctrl: true),
   MouseAction.fluencyStep: MouseCombo(kPrimaryButton, alt: true),
   MouseAction.comment: MouseCombo(kMiddleMouseButton),
   MouseAction.menu: MouseCombo(kSecondaryButton),

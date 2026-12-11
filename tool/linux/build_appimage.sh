@@ -18,7 +18,7 @@ OUT="$ROOT/build/Rasikh-x86_64.AppImage"
 rm -rf "$APPDIR"
 mkdir -p "$APPDIR"
 cp -a "$BUNDLE/." "$APPDIR/"
-cp "$ROOT/assets/apk_icons/app_launcher_icon.png" "$APPDIR/rasikh.png"
+cp "$ROOT/assets/apk_icons/app_icon_linux.png" "$APPDIR/rasikh.png"
 cat > "$APPDIR/AppRun" <<'RUN'
 #!/bin/sh
 HERE="$(dirname "$(readlink -f "$0")")"

@@ -43,7 +43,7 @@ class MushafPacks {
     kOldMadani: {OriginalTier.high: 136, OriginalTier.low: 80},
     kNewMadaniPrint: {OriginalTier.high: 147, OriginalTier.low: 84},
     kBahrainiPrint: {OriginalTier.high: 136, OriginalTier.low: 81},
-    kIndoPakPrint: {OriginalTier.high: 153, OriginalTier.low: 107},
+    kIndoPakPrint: {OriginalTier.high: 154, OriginalTier.low: 111},
   };
 
   /// Only Old Madani's set has signs.json (its classic āyah circle).

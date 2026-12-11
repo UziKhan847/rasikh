@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:qiraah_ui/theme.dart';
 
+import 'edition_theme.dart';
 import 'settings.dart';
 
 // The shared look (palettes, the app theme, type) is the family's
@@ -95,8 +96,19 @@ const kMushafPapers = <String, MushafPaper>{
 /// The ornaments take the script's own colour ([kOrnamentSeeds]) whatever
 /// the paper, quiet beside the text: lighter on a light page, darker on a
 /// dark one. Mono pages keep theirs.
+///
+/// A muṣḥaf with its own look ([editionLookOf]) takes its colours: the
+/// Indo-Pak print the mono paper, the others their ornaments and accent.
 MushafPaper mushafPaperOf(AppSettings s, [String? script]) {
   final style = s.styleFor(script ?? s.mushafScript);
+  final look = editionLookOf(s, script ?? s.mushafScript);
+  if (look == EditionLook.indoPak) {
+    return switch (s.theme) {
+      AppTheme.night => kMushafPapers['night_mono']!,
+      AppTheme.oled => kMushafPapers['oled_mono']!,
+      _ => _indoPakPaper,
+    };
+  }
   final paper = switch (s.theme) {
     AppTheme.light => kMushafPapers[style.paper] ?? kMushafPapers['white']!,
     AppTheme.mono => kMushafPapers['mono']!,
@@ -105,8 +117,22 @@ MushafPaper mushafPaperOf(AppSettings s, [String? script]) {
     AppTheme.oled =>
       kMushafPapers[s.mushafPaperDark == 'mono' ? 'oled_mono' : 'oled']!,
   };
-  return paper.mono ? paper : _ornamented(paper, style.ornament);
+  if (paper.mono) return paper;
+  final own = editionOrnament(look, dark: paper.dark, ink: paper.ink);
+  if (own == null || look == null) return _ornamented(paper, style.ornament);
+  return _coloured(paper, 'look:${look.name}', own,
+      editionPalette(paper.dark ? s.theme : AppTheme.light, look).acc);
 }
+
+/// The Indo-Pak print's look: the Mono paper's colours, under its own name
+/// (mono art; the marks keep their colours, as they do on the dark mono
+/// papers: only the Mono theme's own paper makes them grey).
+final _indoPakPaper = () {
+  final m = kMushafPapers['mono']!;
+  return MushafPaper('indopak_mono', m.bg, m.paper, m.ink, m.line, m.acc, m.frame, m.soft,
+      m.hl, m.hl2, m.chrome, m.sub,
+      inner: m.inner, frameInk: m.frameInk);
+}();
 
 /// The muṣḥaf on paper (the page export): white whatever the theme, its
 /// ornaments in the colour chosen; a mono page stays mono.
@@ -152,10 +178,13 @@ final _ornamentColours = <String, ({Color art, Color text})>{};
 /// [paper] with its ornaments in [ornament]. Kept, so a page's paper stays
 /// the same object (the muṣḥaf's page memo compares it).
 MushafPaper _ornamented(MushafPaper paper, String ornament) =>
-    _ornamentedCache.putIfAbsent('${paper.id}/$ornament', () {
-      final c = ornamentColours(ornament, dark: paper.dark);
+    _coloured(paper, ornament, ornamentColours(ornament, dark: paper.dark), null);
+
+/// [paper] with its ornaments in [c] (and its accent [acc]), kept by [key].
+MushafPaper _coloured(MushafPaper paper, String key, ({Color art, Color text}) c, Color? acc) =>
+    _ornamentedCache.putIfAbsent('${paper.id}/$key', () {
       return MushafPaper(paper.id, paper.bg, paper.paper, paper.ink, paper.line,
-          paper.acc, c.art, paper.soft, paper.hl, paper.hl2, paper.chrome,
+          acc ?? paper.acc, c.art, paper.soft, paper.hl, paper.hl2, paper.chrome,
           paper.sub,
           inner: paper.inner, frameInk: c.text);
     });

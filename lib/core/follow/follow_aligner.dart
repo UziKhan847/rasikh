@@ -175,7 +175,11 @@ class FollowAligner {
   /// Strict, locked: how far on one transcript may move it (a word missed
   /// by the model, no more: a phrase that comes again further on in the
   /// āyah isn't jumped to).
-  static const _strictReach = 4;
+  static const _strictReach = 6;
+
+  /// Strict, found again a little on in the same āyah after missing a few
+  /// words: on there, this far at most.
+  static const _strictCatchUp = 8;
 
   bool get _locked =>
       strict && _placed && _steady >= _steadyWords && ayahOf != null && _heard + 1 < words.length;
@@ -273,6 +277,9 @@ class FollowAligner {
     var to = math.min(words.length - 1, _heard + reach);
     // Strict: no further than the end of the āyah they're on.
     if (_locked) to = math.min(math.min(to, _heard + _strictReach), _ayahEnd(_heard + 1));
+    // Heard reciting on in another āyah: only the next word brings them
+    // back here (a phrase both share isn't this āyah's).
+    if (_locked && _awayAt != null) to = math.min(to, _heard + 1);
 
     var best = -1;
     var bestScore = -1.0;
@@ -311,7 +318,11 @@ class FollowAligner {
     }
     // The newest word needs agreeing transcripts; the ones before it are
     // heard as soon as two words have gone past them.
-    final target = _hits >= settings.confirmHits ? best : (t >= 2 ? best - 1 : _heard);
+    // The very next word, clearly heard: at once (not waiting for a second
+    // transcript, or for the word after it).
+    final clear = best == _heard + 1 && t >= 2 && bestScore >= settings.matchThreshold + .12;
+    final target =
+        _hits >= settings.confirmHits || clear ? best : (t >= 2 ? best - 1 : _heard);
     if (target <= _heard) return const [];
     _steady += target - _heard;
     _heard = target;
@@ -396,6 +407,17 @@ class FollowAligner {
       return _misses >= settings.lostAfter ? const [FollowLost()] : const [];
     }
     if (best > _ayahEnd(_heard + 1)) return _away(best);
+    // Further on in the same āyah (words the model missed): on there, a
+    // few words at most.
+    // (Not once they've been heard reciting on in the next: words they share
+    // with it, a phrase that comes in both, are that one's.)
+    if (_awayAt == null && best > _heard && best - _heard <= _strictCatchUp) {
+      _heard = best;
+      _surah = surahOf[_heard];
+      _misses = 0;
+      _steady += 1;
+      return [FollowProgress(_heard)];
+    }
     if (best >= _heard - 1) return const [];
     _heard = best;
     _surah = surahOf[_heard];

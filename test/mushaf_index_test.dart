@@ -81,8 +81,11 @@ void main() {
 
   Future<void> pumpIndex(WidgetTester tester, AppSettings s, MarksStore m,
       String script,
-      {ValueChanged<int>? onPage, ValueChanged<WordRef>? onWord, ValueListenable<String>? voice}) async {
-    tester.view.physicalSize = const Size(420, 900);
+      {ValueChanged<int>? onPage,
+      ValueChanged<WordRef>? onWord,
+      ValueListenable<String>? voice,
+      Size size = const Size(420, 900)}) async {
+    tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(MarksScope(
@@ -121,6 +124,24 @@ void main() {
     expect(find.textContaining('āyāt'), findsWidgets);
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(seconds: 1));
+  });
+
+  testWidgets('a phone on its side: the marks beside the index, the index the whole height',
+      (tester) async {
+    final (s, m, _) = await _boot();
+    await pumpIndex(tester, s, m, 'uthmani', size: const Size(700, 412));
+    expect(tester.takeException(), isNull);
+    final mistake = tester.getRect(find.widgetWithText(FilterChip, 'Mistake'));
+    final tabs = tester.getRect(find.byType(TabBar));
+    expect(mistake.right, lessThan(tabs.left), reason: 'the marks to one side');
+    expect(tabs.top, lessThan(60), reason: 'the tabs at the top');
+    final list = tester.getRect(find.byType(TabBarView));
+    expect(list.height, greaterThan(300));
+    // Upright, as before: the marks above the tabs.
+    await pumpIndex(tester, s, m, 'uthmani', size: const Size(412, 892));
+    expect(tester.getRect(find.widgetWithText(FilterChip, 'Mistake')).bottom,
+        lessThan(tester.getRect(find.byType(TabBar)).top));
+    await tester.pump(const Duration(seconds: 2));
   });
 
   testWidgets('tabs, count pills, and where a tap goes', (tester) async {

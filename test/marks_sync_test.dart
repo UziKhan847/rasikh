@@ -207,6 +207,73 @@ void main() {
     expect(listener.store.book(book), isNull);
   });
 
+  group('how long a share lasts', () {
+    Future<String> sharedFor(ShareLength length) async {
+      await reciter.engine.signUp('zayd', 'pw-zayd-1', displayName: 'Zayd');
+      final book = reciter.store.ensureActiveBook('Zayd').id;
+      await reciter.engine.enableSync(book);
+      final inv = await reciter.engine.invite(book, BookRole.listener, length: length);
+      expect(inv.length, length);
+      await listener.engine.signUp('ustadh', 'pw-ustadh-1', displayName: 'Ustadh');
+      await listener.engine.join(inv.code);
+      return book;
+    }
+
+    BookMember them(List<BookMember> all) =>
+        all.singleWhere((m) => m.role != BookRole.owner);
+
+    test('no end: the member stays, whatever the time', () async {
+      final book = await sharedFor(const ShareLength.forever());
+      expect(them(await reciter.engine.members(book)).until, isNull);
+      server.now = () => DateTime.now().add(const Duration(days: 4000));
+      await listener.engine.syncNow();
+      expect(listener.store.book(book), isNotNull);
+    });
+
+    test('so many days from joining; then the book leaves the member', () async {
+      final book = await sharedFor(const ShareLength.days(7));
+      final until = them(await listener.engine.members(book)).until!;
+      expect(until.difference(DateTime.now()).inHours, closeTo(7 * 24, 1));
+      server.now = () => DateTime.now().add(const Duration(days: 6));
+      await listener.engine.syncNow();
+      expect(listener.store.book(book), isNotNull);
+      server.now = () => DateTime.now().add(const Duration(days: 8));
+      await listener.engine.syncNow();
+      expect(listener.store.book(book), isNull);
+      expect(await reciter.engine.members(book), hasLength(1));
+    });
+
+    test('until a set date; the owner can move it, or take the end away', () async {
+      final end = DateTime.now().add(const Duration(days: 3));
+      final book = await sharedFor(ShareLength.until(end));
+      final id = listener.engine.account!.id;
+      expect(them(await reciter.engine.members(book)).until, end);
+      await reciter.engine.setMemberEnd(book, id, end.add(const Duration(days: 30)));
+      server.now = () => DateTime.now().add(const Duration(days: 10));
+      await listener.engine.syncNow();
+      expect(listener.store.book(book), isNotNull);
+      await reciter.engine.setMemberEnd(book, id, null);
+      server.now = () => DateTime.now().add(const Duration(days: 400));
+      await listener.engine.syncNow();
+      expect(listener.store.book(book), isNotNull);
+      // Only the owner sets it.
+      await expectLater(listener.engine.setMemberEnd(book, id, null), throwsA(isA<SyncException>()));
+    });
+
+    test('leaving or being removed takes the end with it', () async {
+      final book = await sharedFor(const ShareLength.days(30));
+      expect(server.terms, hasLength(1));
+      await reciter.engine.removeMember(book, listener.engine.account!.id);
+      expect(server.terms, isEmpty);
+    });
+
+    test('the default is no end', () {
+      expect(AppSettings().shareLength, 'forever');
+      expect(ShareLength.ofSetting('forever').forever, isTrue);
+      expect(ShareLength.ofSetting('30'), const ShareLength.days(30));
+    });
+  });
+
   test('deleting an account anonymises its marks in others\' books',
       () async {
     final book = await sharedBook();
@@ -271,11 +338,18 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('To read'), findsOneWidget);
     expect(find.text('To read and mark'), findsOneWidget);
+    // How long: no end unless chosen; here a month.
+    expect(tester.widget<ChoiceChip>(find.byKey(const ValueKey('share-length-0'))).selected,
+        isTrue);
+    await tester.tap(find.byKey(const ValueKey('share-length-30')));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('share-checker')));
     await tester.pumpAndSettle();
     expect(reciter.store.book(book)!.synced, isTrue);
     expect(find.text('Share code'), findsOneWidget);
+    expect(find.text("Once they join, it's shared: 1 month."), findsOneWidget);
     expect(server.invites.values.single['role'], 'checker');
+    expect(server.invites.values.single['length'], const ShareLength.days(30));
     await tester.tap(find.text('OK'));
     await tester.pumpAndSettle();
     await reciter.engine.pause();
@@ -347,14 +421,14 @@ void main() {
     expect(hidden('Password'), isTrue);
 
     await tester.enterText(field('Username'), 'zayd');
-    await tester.enterText(field('Password'), 'pw-zayd-1');
-    await tester.enterText(field('Repeat password'), 'pw-zayd-2');
+    await tester.enterText(field('Password'), 'pw-zayd-101');
+    await tester.enterText(field('Repeat password'), 'pw-zayd-202');
     await tester.testTextInput.receiveAction(TextInputAction.done);
     await tester.pumpAndSettle();
     expect(find.text("The two passwords don't match."), findsOneWidget);
     expect(reciter.engine.account, isNull);
 
-    await tester.enterText(field('Repeat password'), 'pw-zayd-1');
+    await tester.enterText(field('Repeat password'), 'pw-zayd-101');
     await tester.testTextInput.receiveAction(TextInputAction.done);
     await tester.pumpAndSettle();
     expect(reciter.engine.account, isNotNull);

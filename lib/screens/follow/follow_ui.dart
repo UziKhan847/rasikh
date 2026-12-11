@@ -34,6 +34,32 @@ String followRef(int g) {
   return '$s:$a';
 }
 
+/// "Stay on the āyah": strict following while words are hidden, on or off
+/// (now too, if it's following).
+class FollowStrictSwitch extends StatelessWidget {
+  final VoidCallback? onChanged;
+  const FollowStrictSwitch({super.key, this.onChanged});
+
+  @override
+  Widget build(BuildContext context) {
+    final s = SettingsScope.of(context);
+    final l = context.l10n;
+    return SwitchListTile(
+      key: const ValueKey('follow-strict'),
+      dense: true,
+      title: Text(l.followStrict),
+      subtitle: Text(l.followStrictSub),
+      value: s.followStrict,
+      onChanged: (v) {
+        s.update(() => s.followStrict = v);
+        final fs = FollowSession.instance;
+        if (fs.active) fs.strict = fs.hiding && v;
+        onChanged?.call();
+      },
+    );
+  }
+}
+
 /// Strict following heard them reciting on in another āyah: says so, with
 /// a way to go there. For [owner]'s following only; call on
 /// [FollowSession.elsewhere] changing.
@@ -86,7 +112,8 @@ Future<bool> startFollow(BuildContext context, Object owner, int g, int word0,
   session.owner = owner;
   session.micId = s.followMic;
   session.keepRecordings = s.followKeep;
-  session.strict = strict;
+  session.hiding = strict;
+  session.strict = strict && s.followStrict;
   await session.start(model, g, word0);
   if (session.status.value == FollowStatus.failed) {
     messenger?.showSnackBar(SnackBar(
@@ -414,6 +441,7 @@ void showFollowOptions(BuildContext context, BuildContext anchor, AxisDirection 
                   showFollowMicPicker(context);
                 },
               ),
+              FollowStrictSwitch(onChanged: () => setPop(() {})),
               SwitchListTile(
                 dense: true,
                 title: Text(l.followKeep),
@@ -786,7 +814,12 @@ class _MicSheetState extends State<_MicSheet> {
 /// always, that it judges neither mistakes nor tajwīd.
 class FollowStrip extends StatelessWidget {
   final Color ink, sub, accent;
-  const FollowStrip({super.key, required this.ink, required this.sub, required this.accent});
+
+  /// Narrow (the side panel beside two pages): stacked, the caption
+  /// under the status rather than after it.
+  final bool dense;
+  const FollowStrip(
+      {super.key, required this.ink, required this.sub, required this.accent, this.dense = false});
 
   @override
   Widget build(BuildContext context) {
@@ -808,6 +841,43 @@ class FollowStrip extends StatelessWidget {
                     FollowStatus.paused => l.followPaused,
                     _ => l.followStarting,
                   };
+        if (dense) {
+          return Padding(
+            key: const ValueKey('follow-strip'),
+            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              Row(mainAxisSize: MainAxisSize.min, children: [
+                Icon(AppIcons.mic, size: 15, color: pr == null ? accent : warn),
+                const SizedBox(width: 4),
+                Flexible(
+                  child: Text(label,
+                      overflow: TextOverflow.ellipsis,
+                      style: uiStyle(context,
+                          size: 12, weight: FontWeight.w700, color: pr == null ? ink : warn)),
+                ),
+              ]),
+              const SizedBox(height: 4),
+              if (pr != null)
+                TextButton(
+                  style: TextButton.styleFrom(
+                      minimumSize: Size.zero,
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2)),
+                  onPressed: () => showFollowMicPicker(context),
+                  child: Text(l.followMicPick),
+                )
+              else if (st == FollowStatus.listening || st == FollowStatus.searching)
+                _LevelMeter(color: accent, track: sub.withValues(alpha: .25)),
+              const SizedBox(height: 2),
+              Text(l.followCaption,
+                  key: const ValueKey('follow-caption'),
+                  textAlign: TextAlign.center,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: uiStyle(context, size: 10.5, color: sub)),
+            ]),
+          );
+        }
         return Padding(
           key: const ValueKey('follow-strip'),
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),

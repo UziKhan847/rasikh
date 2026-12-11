@@ -148,6 +148,10 @@ class MarkBook extends SyncRecord {
   /// isn't worth uploading, and goes once the account has another.
   bool auto;
 
+  /// The muṣḥaf its owner reads it in (a script id); null: none yet. On
+  /// opening it, the muṣḥaf may switch to it (see BookMushaf).
+  String? mushaf;
+
   MarkBook({
     required this.id,
     required this.name,
@@ -156,6 +160,7 @@ class MarkBook extends SyncRecord {
     this.myRole = BookRole.owner,
     this.synced = false,
     this.auto = false,
+    this.mushaf,
     required super.clientUpdated,
     super.deleted,
     super.serverUpdated,
@@ -174,6 +179,7 @@ class MarkBook extends SyncRecord {
         'role': myRole.code,
         if (synced) 'synced': true,
         if (auto) 'auto': true,
+        if (mushaf != null) 'mushaf': mushaf,
         ...syncJson(),
       };
 
@@ -185,6 +191,7 @@ class MarkBook extends SyncRecord {
         myRole: BookRole.fromCode(j['role'] as String?),
         synced: j['synced'] == true,
         auto: j['auto'] == true,
+        mushaf: j['mushaf'] as String?,
         clientUpdated: 0,
       )..readSync(j);
 }
@@ -273,6 +280,11 @@ class Mark extends SyncRecord {
   /// Its last word, when it covers several (from [ref] on, in reading
   /// order, across āyāt if need be): one mark over them all.
   WordRef? to;
+
+  /// Words paired with it, apart from it (a swap, a word said for another):
+  /// one mark over them and [ref] (to [to]), nothing between. In reading
+  /// order.
+  List<WordRef> also;
   MarkType type;
   String comment;
   final String authorId;
@@ -282,12 +294,16 @@ class Mark extends SyncRecord {
   /// The most words one mark may cover.
   static const maxSpan = 300;
 
+  /// The most words a pair may have, its own [ref] with them.
+  static const maxPair = 6;
+
   Mark({
     required this.id,
     required this.bookId,
     this.sessionId,
     required this.ref,
     this.to,
+    List<WordRef>? also,
     required this.type,
     this.comment = '',
     required this.authorId,
@@ -297,14 +313,27 @@ class Mark extends SyncRecord {
     super.deleted,
     super.serverUpdated,
     super.dirty,
-  });
+  }) : also = also ?? [];
 
-  /// Whether it covers more than one word.
+  /// Whether it runs over more than one word ([ref] to [to]).
   bool get isSpan => to != null && to!.key != ref.key;
 
-  /// Every word it covers, in order; null if the words of an āyah between
-  /// its ends can't be told yet ([ayahWords] gives -1).
+  /// Whether words apart from it are paired with it ([also]).
+  bool get isPair => also.isNotEmpty;
+
+  /// Whether it covers more than one word, run or pair.
+  bool get isMulti => isSpan || isPair;
+
+  /// Every word it covers, in order ([also] too); null if the words of an
+  /// āyah between its ends can't be told yet ([ayahWords] gives -1).
   List<WordRef>? spanWords(int Function(int globalAyah) ayahWords) {
+    final run = _runWords(ayahWords);
+    if (run == null || also.isEmpty) return run;
+    final keys = {for (final w in run) w.key};
+    return [...run, for (final w in also) if (keys.add(w.key)) w]..sort();
+  }
+
+  List<WordRef>? _runWords(int Function(int globalAyah) ayahWords) {
     final t = to;
     if (t == null || ref.isWholeAyah || t.isWholeAyah) return [ref];
     final g1 = ref.globalAyah, g2 = t.globalAyah;
@@ -336,6 +365,7 @@ class Mark extends SyncRecord {
         'a': ref.ayah,
         'w': ref.word,
         if (to case final t?) ...{'ts': t.surah, 'ta': t.ayah, 'tw': t.word},
+        if (also.isNotEmpty) 'also': encodeAlso(also),
         'type': type.code,
         if (comment.isNotEmpty) 'comment': comment,
         'author': authorId,
@@ -354,6 +384,7 @@ class Mark extends SyncRecord {
             ? null
             : WordRef((j['ts'] as num).toInt(), (j['ta'] as num).toInt(),
                 (j['tw'] as num).toInt()),
+        also: decodeAlso(j['also'] as String?),
         type: MarkType.fromCode(j['type'] as String?),
         comment: j['comment'] as String? ?? '',
         authorId: j['author'] as String? ?? '',
@@ -361,6 +392,25 @@ class Mark extends SyncRecord {
         createdAt: (j['at'] as num?)?.toInt() ?? 0,
         clientUpdated: 0,
       )..readSync(j);
+}
+
+/// [Mark.also] as text: "s:a:w,s:a:w" (on the wire as in a book file).
+String encodeAlso(List<WordRef> words) => words.join(',');
+
+/// [encodeAlso] read back: bad parts left out, the rest in order (at most
+/// [Mark.maxPair] words with the mark's own).
+List<WordRef> decodeAlso(String? s) {
+  if (s == null || s.isEmpty) return [];
+  final out = <WordRef>[];
+  for (final part in s.split(',')) {
+    final n = part.split(':').map(int.tryParse).toList();
+    if (n.length != 3 || n.any((x) => x == null)) continue;
+    final (su, a, w) = (n[0]!, n[1]!, n[2]!);
+    if (su < 1 || su > 114 || a < 1 || a > 286 || w < 1 || w > 200) continue;
+    out.add(WordRef(su, a, w));
+    if (out.length == Mark.maxPair - 1) break;
+  }
+  return out..sort();
 }
 
 /// "This mark has since been fixed." Its own record, so a listener fixing a
@@ -460,6 +510,63 @@ class MarkLink extends SyncRecord {
             (j['w'] as num).toInt()),
         authorId: j['author'] as String? ?? '',
         createdAt: (j['at'] as num?)?.toInt() ?? 0,
+        clientUpdated: 0,
+      )..readSync(j);
+}
+
+/// Repetitions of a mark: how many times one person recited it over on one
+/// [day]. Its own record, one per mark, day and person, so the mark is never
+/// rewritten; a mark's count is the sum of its rows (two devices that
+/// counted apart, before they synced, each keep their own row).
+class MarkRep extends SyncRecord {
+  @override
+  final String id;
+  final String markId;
+  @override
+  final String bookId;
+
+  /// The local date counted on, as yyyymmdd.
+  final int day;
+  int count;
+  final String authorId;
+
+  MarkRep({
+    required this.id,
+    required this.markId,
+    required this.bookId,
+    required this.day,
+    required this.count,
+    required this.authorId,
+    required super.clientUpdated,
+    super.deleted,
+    super.serverUpdated,
+    super.dirty,
+  });
+
+  /// [t] (ms since the epoch) as a local yyyymmdd.
+  static int dayOf(int t) {
+    final d = DateTime.fromMillisecondsSinceEpoch(t);
+    return d.year * 10000 + d.month * 100 + d.day;
+  }
+
+  @override
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'mark': markId,
+        'book': bookId,
+        'day': day,
+        'n': count,
+        'author': authorId,
+        ...syncJson(),
+      };
+
+  factory MarkRep.fromJson(Map<String, dynamic> j) => MarkRep(
+        id: j['id'] as String,
+        markId: j['mark'] as String,
+        bookId: j['book'] as String,
+        day: (j['day'] as num?)?.toInt() ?? 0,
+        count: (j['n'] as num?)?.toInt() ?? 0,
+        authorId: j['author'] as String? ?? '',
         clientUpdated: 0,
       )..readSync(j);
 }

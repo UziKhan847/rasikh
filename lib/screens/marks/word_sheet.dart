@@ -32,6 +32,7 @@ void showWordSheet(
   String? Function()? sessionId,
   ValueChanged<Mark>? onLink,
   ValueChanged<Mark>? onExtend,
+  ValueChanged<Mark>? onPair,
   ValueListenable<bool>? fromLeft,
   bool Function(MushafWord)? canShow,
 }) {
@@ -141,6 +142,12 @@ void showWordSheet(
                           : (m) {
                               Navigator.pop(sheet);
                               onExtend(m);
+                            },
+                      onPair: onPair == null
+                          ? null
+                          : (m) {
+                              Navigator.pop(sheet);
+                              onPair(m);
                             },
                     ),
                   if (hasFluency && !wd.isMarker)

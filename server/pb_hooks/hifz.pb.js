@@ -4,7 +4,9 @@
 
 // ── share codes ──────────────────────────────────────────────────────────
 
-// The owner creates a share code for a listener or a checker.
+// The owner creates a share code for a listener or a checker, and how long
+// the book stays shared with whoever joins by it: `days` from joining, or
+// until a set end (`until`, ISO); neither, until the owner stops it.
 routerAdd("POST", "/api/hifz/invites", (e) => {
   const u = require(`${__hooks}/hifz_utils.js`);
   const body = e.requestInfo().body;
@@ -22,8 +24,15 @@ routerAdd("POST", "/api/hifz/invites", (e) => {
   inv.set("expires", u.pbTime(expires));
   inv.set("max_uses", 20);
   inv.set("uses", 0);
+  const until = u.endFrom(body.until);
+  const days = until ? 0 : Math.max(0, Math.min(3650, parseInt(body.days, 10) || 0));
+  inv.set("share_days", days);
+  if (until) inv.set("share_until", u.pbTime(until));
   $app.save(inv);
-  return e.json(200, { code: code, role: role, expires: expires.toISOString() });
+  return e.json(200, {
+    code: code, role: role, expires: expires.toISOString(),
+    days: days, until: until ? until.toISOString() : null,
+  });
 }, $apis.requireAuth());
 
 // Anyone signed in redeems a code: they join the book in the code's role.
@@ -43,15 +52,35 @@ routerAdd("POST", "/api/hifz/invites/accept", (e) => {
   }
   const bookId = inv.getString("book");
   const uid = e.auth.id;
+  // Someone the owner removed, or whose time ran out, doesn't come back by
+  // the code they came with: only by a new one.
+  if (u.jsonList(inv, "blocked").includes(uid)) {
+    throw new BadRequestError("That code isn't valid.");
+  }
+  // Their end: the code's own (not one already past), or so many days from
+  // now, or none.
+  const set = u.isoOf(inv, "share_until");
+  if (set && new Date(set) <= new Date()) {
+    throw new BadRequestError("That code isn't valid.");
+  }
+  const days = inv.getInt("share_days");
+  const until = set ? new Date(set) : days > 0 ? new Date(Date.now() + days * 24 * 3600 * 1000) : null;
   $app.runInTransaction((tx) => {
     const book = tx.findRecordById("books", bookId);
-    if (!u.isMember(book, uid)) {
-      const field = inv.getString("role") === "checker" ? "checkers" : "listeners";
+    const i = tx.findRecordById("invites", inv.id);
+    const joined = u.jsonList(i, "joined");
+    if (u.isMember(book, uid)) {
+      // In already, by this code: nothing changes (it can't start their
+      // time again). A new code from the owner sets it again.
+      if (joined.includes(uid)) return;
+    } else {
+      const field = i.getString("role") === "checker" ? "checkers" : "listeners";
       book.set(field, u.list(book, field).concat([uid]));
       tx.save(book);
     }
-    const i = tx.findRecordById("invites", inv.id);
+    if (book.getString("owner") !== uid) u.setTerm(tx, bookId, uid, until);
     i.set("uses", i.getInt("uses") + 1);
+    if (!joined.includes(uid)) i.set("joined", joined.concat([uid]));
     tx.save(i);
   });
   return e.json(200, { book: bookId });
@@ -59,20 +88,24 @@ routerAdd("POST", "/api/hifz/invites/accept", (e) => {
 
 // ── members ──────────────────────────────────────────────────────────────
 
-// Who is in a book (usernames are otherwise private), for its members.
+// Who is in a book, for its members: each with their name and end (`until`,
+// ISO; null: none). Usernames (what one signs in with): the owner sees
+// everyone's; the others see the owner's and their own.
 routerAdd("GET", "/api/hifz/books/{id}/members", (e) => {
   const u = require(`${__hooks}/hifz_utils.js`);
   const book = u.book($app, e.request.pathValue("id"));
   if (!u.isMember(book, e.auth.id)) throw new NotFoundError("No such book.");
+  const owner = book.getString("owner") === e.auth.id;
   const out = [];
   const add = (id, role) => {
     try {
       const r = $app.findRecordById("users", id);
       out.push({
         id: r.id,
-        username: r.getString("username"),
+        username: owner || role === "owner" || r.id === e.auth.id ? r.getString("username") : "",
         displayName: r.getString("displayName"),
         role: role,
+        until: role === "owner" ? null : u.termOf($app, book.id, id),
       });
     } catch (_) {}
   };
@@ -90,20 +123,35 @@ routerAdd("POST", "/api/hifz/books/{id}/remove", (e) => {
     throw new ForbiddenError("Only the book's owner can remove members.");
   }
   const who = String(e.requestInfo().body.user || "");
-  book.set("listeners", u.list(book, "listeners").filter((x) => x !== who));
-  book.set("checkers", u.list(book, "checkers").filter((x) => x !== who));
-  $app.save(book);
+  u.dropMember($app, book, who);
+  u.blockFromCodes($app, book.id, who);
   return e.json(200, { ok: true });
+}, $apis.requireAuth());
+
+// The owner changes how long a member stays: `until` (ISO), or null for no
+// end.
+routerAdd("POST", "/api/hifz/books/{id}/term", (e) => {
+  const u = require(`${__hooks}/hifz_utils.js`);
+  const book = u.book($app, e.request.pathValue("id"));
+  if (book.getString("owner") !== e.auth.id) {
+    throw new ForbiddenError("Only the book's owner can change this.");
+  }
+  const body = e.requestInfo().body;
+  const who = String(body.user || "");
+  if (who === e.auth.id || !u.isMember(book, who)) {
+    throw new BadRequestError("Not a member.");
+  }
+  const until = u.endFrom(body.until);
+  u.setTerm($app, book.id, who, until);
+  return e.json(200, { until: until ? until.toISOString() : null });
 }, $apis.requireAuth());
 
 // A member leaves.
 routerAdd("POST", "/api/hifz/books/{id}/leave", (e) => {
   const u = require(`${__hooks}/hifz_utils.js`);
   const book = u.book($app, e.request.pathValue("id"));
-  const me = e.auth.id;
-  book.set("listeners", u.list(book, "listeners").filter((x) => x !== me));
-  book.set("checkers", u.list(book, "checkers").filter((x) => x !== me));
-  $app.save(book);
+  if (!u.isMember(book, e.auth.id)) throw new NotFoundError("No such book.");
+  u.dropMember($app, book, e.auth.id);
   return e.json(200, { ok: true });
 }, $apis.requireAuth());
 
@@ -121,7 +169,7 @@ onRecordUpdateRequest((e) => {
   if (incoming > now + 5 * 60 * 1000) e.record.set("client_updated", now);
   e.next();
 }, "books", "sessions", "marks", "mark_fixes", "mark_comments", "mark_links",
-   "profile_state");
+   "mark_reps", "profile_state");
 
 onRecordCreateRequest((e) => {
   const now = Date.now();
@@ -130,7 +178,7 @@ onRecordCreateRequest((e) => {
   }
   e.next();
 }, "books", "sessions", "marks", "mark_fixes", "mark_comments", "mark_links",
-   "profile_state");
+   "mark_reps", "profile_state");
 
 // ── account deletion ─────────────────────────────────────────────────────
 
@@ -153,6 +201,7 @@ onRecordDelete((e) => {
     ["mark_fixes", "fixed_by", "fixed_by_name"],
     ["mark_comments", "author", "author_name"],
     ["mark_links", "author", ""],
+    ["mark_reps", "author", ""],
   ];
   for (const [coll, field, nameField] of authored) {
     const rows = e.app.findRecordsByFilter(
@@ -182,3 +231,33 @@ cronAdd("hifz_prune", "30 3 * * *", () => {
     "invites", "expires < {:t}", "", 1000, 0, { t: u.pbTime(new Date()) });
   for (const r of old) $app.delete(r);
 });
+
+// Every 10 minutes: members whose share has ended leave the book.
+cronAdd("hifz_share_ends", "*/10 * * * *", () => {
+  const u = require(`${__hooks}/hifz_utils.js`);
+  const ended = $app.findRecordsByFilter(
+    "share_terms", "until != '' && until < {:t}", "", 500, 0, { t: u.pbTime(new Date()) });
+  for (const t of ended) {
+    let book;
+    try {
+      book = $app.findRecordById("books", t.getString("book"));
+    } catch (_) {
+      $app.delete(t); // the book's gone
+      continue;
+    }
+    try {
+      u.dropMember($app, book, t.getString("user"));
+      u.blockFromCodes($app, book.id, t.getString("user"));
+    } catch (err) {
+      console.log("hifz_share_ends:", book.id, err);
+    }
+  }
+});
+
+// A profile's own rows: a few keys, not a store for anything at all.
+onRecordCreateRequest((e) => {
+  const owner = e.record.getString("owner");
+  const n = e.app.countRecords("profile_state", $dbx.hashExp({ owner: owner }));
+  if (n >= 32) throw new BadRequestError("Too many.");
+  e.next();
+}, "profile_state");

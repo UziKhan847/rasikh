@@ -406,9 +406,9 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('key-darkMode')));
       await tester.pumpAndSettle();
       expect(find.text('Press the new keys.'), findsOneWidget);
-      await tester.sendKeyEvent(LogicalKeyboardKey.keyK);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyQ);
       await tester.pumpAndSettle();
-      expect(s.keymap.label(KeyAction.darkMode), 'K');
+      expect(s.keymap.label(KeyAction.darkMode), 'Q');
 
       // M is Mark mode's: asks, and swaps.
       await tester.tap(find.byKey(const ValueKey('key-darkMode')));
@@ -419,7 +419,7 @@ void main() {
       await tester.tap(find.text('Swap'));
       await tester.pumpAndSettle();
       expect(s.keymap.label(KeyAction.darkMode), 'M');
-      expect(s.keymap.label(KeyAction.markMode), 'K');
+      expect(s.keymap.label(KeyAction.markMode), 'Q');
 
       await tester.dragUntilVisible(
           find.text('Reset all'), find.byType(KeyboardSheet), const Offset(0, 300));

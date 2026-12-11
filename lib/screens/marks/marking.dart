@@ -171,7 +171,18 @@ class _AskTextState extends State<_AskText> {
   @override
   Widget build(BuildContext context) {
     final l = context.l10n;
+    // Little room (a phone on its side, its keyboard up): tighter, and it
+    // scrolls, so the field and the buttons stay in it, apart.
+    final mq = MediaQuery.of(context);
+    final short = mq.size.height - mq.viewInsets.bottom < 420;
     return AlertDialog(
+      scrollable: true,
+      insetPadding: short
+          ? const EdgeInsets.symmetric(horizontal: 40, vertical: 8)
+          : const EdgeInsets.symmetric(horizontal: 40, vertical: 24),
+      titlePadding: short ? const EdgeInsets.fromLTRB(24, 12, 24, 0) : null,
+      contentPadding: short ? const EdgeInsets.fromLTRB(24, 8, 24, 0) : null,
+      actionsPadding: short ? const EdgeInsets.fromLTRB(24, 0, 16, 4) : null,
       title: Text(widget.title),
       content: SizedBox(
         width: double.maxFinite,
