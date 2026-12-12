@@ -46,7 +46,7 @@
   "pageHeader": "Page header",
   "playWord": "Play word",
   "previousPage": "Previous page",
-  "appName": "Rāsikh",
+  "appName": "Rāsikh Muṣḥaf",
   "recitation": "Recitation",
   "script": "Script",
   "search": "Search",
@@ -122,7 +122,7 @@
     }
   },
   "whatThisAppTeaches": "What this app teaches",
-  "aboutBody": "Rāsikh is for reading and memorising the Qurʼān: the true 15-line muṣḥaf in Madani and Indo-Pak scripts, a verse reader with word-by-word audio, marking and reviewing your recitation, memorising page by page, and fluency practice.\n\nIt is a study companion, not a substitute for a teacher: recitation and the Qirā’āt are transmitted person to person, and we encourage every learner to find a qualified teacher with ijāzah.",
+  "aboutBody": "Rāsikh Muṣḥaf is for reading and memorising the Qurʼān: the true 15-line muṣḥaf in Madani and Indo-Pak scripts, a verse reader with word-by-word audio, marking and reviewing your recitation, memorising page by page, and fluency practice.\n\nIt is a study companion, not a substitute for a teacher: recitation and the Qirā’āt are transmitted person to person, and we encourage every learner to find a qualified teacher with ijāzah.",
   "creditsGratitude": "Credits & gratitude",
   "creditMarkazBody": "The word-by-word recitation that powers tap-to-hear across the entire Qur’an Reader is the work of Markaz Tafsir, served via QuranCDN. May Allah reward them — this app would not be what it is without their recordings.",
   "creditTunaijiBody": "Verse-by-verse recitation by Shaykh Khalifah Al-Tunaiji, served by EveryAyah.com.",
@@ -293,7 +293,7 @@
   "reminderBody": "A few minutes with the Qurʼān today keeps your streak going.",
   "reminderDenied": "Notifications are off for Rāsikh — allow them in your device settings.",
   "appSection": "App",
-  "aboutQiraah": "About Rāsikh",
+  "aboutQiraah": "About Rāsikh Muṣḥaf",
   "showWelcomeAgain": "Show welcome again",
   "obSkip": "Skip",
   "obBegin": "Begin",
@@ -1515,7 +1515,7 @@
   "mkRoleCheckerSub": "They see the marks and can comment on them.",
   "mkRoleListener": "To read and mark",
   "mkRoleListenerSub": "They can also add marks and mark them fixed.",
-  "mkInviteShareText": "Join my book in Rāsikh: History → Account & sync → Join a book, code {code}",
+  "mkInviteShareText": "Join my book in Rāsikh Muṣḥaf: History → Account & sync → Join a book, code {code}",
   "@mkInviteShareText": {
     "placeholders": {
       "code": {

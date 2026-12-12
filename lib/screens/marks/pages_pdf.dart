@@ -651,7 +651,7 @@ Future<(PdfImage, Map<(int, int), Rect>)> _paintOffscreen(
 
 /// Lays the sheets out as an A4 PDF. Pure: runs in another isolate.
 Future<Uint8List> buildPagesPdf((List<PrintSheet>, String?) m) async {
-  final doc = pw.Document(creator: 'Rāsikh');
+  final doc = pw.Document(creator: 'Rāsikh Muṣḥaf');
   addPageSheets(doc, m.$1);
   if (m.$2 case final book?) attachBookFile(doc, book);
   return doc.save();
@@ -660,7 +660,7 @@ Future<Uint8List> buildPagesPdf((List<PrintSheet>, String?) m) async {
 /// The marked pages, then the report numbered to match, in one PDF. Pure:
 /// runs in another isolate.
 Future<Uint8List> buildPagesReportPdf((List<PrintSheet>, ReportPdfInput) m) async {
-  final doc = pw.Document(creator: 'Rāsikh');
+  final doc = pw.Document(creator: 'Rāsikh Muṣḥaf');
   addPageSheets(doc, m.$1);
   addReportPages(doc, m.$2);
   if (m.$2.book case final book?) attachBookFile(doc, book);

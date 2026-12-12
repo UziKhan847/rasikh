@@ -517,7 +517,7 @@ Future<PdfImage> paintTextImage(
 
 /// Lays the report out as an A4 PDF. Pure: runs in another isolate.
 Future<Uint8List> buildReportPdf(ReportPdfInput d) async {
-  final doc = pw.Document(creator: 'Rāsikh');
+  final doc = pw.Document(creator: 'Rāsikh Muṣḥaf');
   addReportPages(doc, d);
   if (d.book case final book?) attachBookFile(doc, book);
   return doc.save();

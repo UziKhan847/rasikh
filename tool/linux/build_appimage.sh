@@ -28,7 +28,7 @@ chmod +x "$APPDIR/AppRun"
 cat > "$APPDIR/rasikh.desktop" <<'DESK'
 [Desktop Entry]
 Type=Application
-Name=Rāsikh
+Name=Rāsikh Muṣḥaf
 Exec=rasikh
 Icon=rasikh
 Categories=Education;
