@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:qiraah_ui/theme.dart';
 
+import '../data/mushaf.dart' show kIndoPakPrint;
 import 'edition_theme.dart';
 import 'settings.dart';
 
@@ -117,6 +118,9 @@ MushafPaper mushafPaperOf(AppSettings s, [String? script]) {
     AppTheme.oled =>
       kMushafPapers[s.mushafPaperDark == 'mono' ? 'oled_mono' : 'oled']!,
   };
+  if (paper.id == 'mono' && const {'indopak', kIndoPakPrint}.contains(script ?? s.mushafScript)) {
+    return _indoPakMono;
+  }
   if (paper.mono) return paper;
   final own = editionOrnament(look, dark: paper.dark, ink: paper.ink);
   if (own == null || look == null) return _ornamented(paper, style.ornament);
@@ -124,15 +128,21 @@ MushafPaper mushafPaperOf(AppSettings s, [String? script]) {
       editionPalette(paper.dark ? s.theme : AppTheme.light, look).acc);
 }
 
-/// The Indo-Pak print's look: the Mono paper's colours, under its own name
-/// (mono art; the marks keep their colours, as they do on the dark mono
+/// The Indo-Pak print's look: the Mono paper's colours on pure white, under
+/// its own name (mono art; the marks keep their colours, as they do on the dark mono
 /// papers: only the Mono theme's own paper makes them grey).
-final _indoPakPaper = () {
+final _indoPakPaper = _whiteMono('indopak_mono');
+
+/// The Mono paper for an Indo-Pak muṣḥaf: pure white, as it's printed.
+final _indoPakMono = _whiteMono('mono');
+
+MushafPaper _whiteMono(String id) {
+  const white = Color(0xFFFFFFFF);
   final m = kMushafPapers['mono']!;
-  return MushafPaper('indopak_mono', m.bg, m.paper, m.ink, m.line, m.acc, m.frame, m.soft,
-      m.hl, m.hl2, m.chrome, m.sub,
+  return MushafPaper(id, white, white, m.ink, m.line, m.acc, m.frame, m.soft, m.hl, m.hl2,
+      const Color(0xF7FFFFFF), m.sub,
       inner: m.inner, frameInk: m.frameInk);
-}();
+}
 
 /// The muṣḥaf on paper (the page export): white whatever the theme, its
 /// ornaments in the colour chosen; a mono page stays mono.

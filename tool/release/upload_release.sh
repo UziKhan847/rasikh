@@ -7,6 +7,7 @@
 #
 # What it takes, where there is one (a missing one is left as it is there):
 #   build/app/outputs/flutter-apk/app-arm64-v8a-release.apk   rasikh-android-arm64.apk
+#     (or rasikh_<version>_app-arm64-v8a-release.apk, if renamed)
 #   build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk rasikh-android-armv7.apk
 #   build/Rasikh-x86_64.AppImage                              Rasikh-x86_64.AppImage
 #   build/rasikh-windows-x64.zip  (made on Windows)            rasikh-windows-x64.zip
@@ -49,7 +50,11 @@ take() { # source, name
   if [ -f "$1" ]; then cp "$1" "$OUT/$2"; echo "  $2 ← $1"; else echo "  $2: no $1, left as it is"; fi
 }
 echo "1/4 Version $VERSION:"
-take build/app/outputs/flutter-apk/app-arm64-v8a-release.apk rasikh-android-arm64.apk
+APK=build/app/outputs/flutter-apk
+ARM64=$APK/app-arm64-v8a-release.apk
+# The arm64 APK may have been renamed after the build to rasikh_<version>_…
+[ -f "$ARM64" ] || ARM64=$APK/rasikh_${VERSION}_app-arm64-v8a-release.apk
+take "$ARM64" rasikh-android-arm64.apk
 take build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk rasikh-android-armv7.apk
 take build/Rasikh-x86_64.AppImage Rasikh-x86_64.AppImage
 take build/rasikh-windows-x64.zip rasikh-windows-x64.zip

@@ -1,3 +1,5 @@
+import 'dart:ui' as ui;
+
 import 'package:flutter/material.dart';
 
 import 'art.dart';
@@ -55,7 +57,10 @@ class MarginLantern extends StatelessWidget {
       width: width,
       height: h,
       child: CustomPaint(
-        painter: _LanternPainter(art, win, ink, fill),
+        painter: _LanternPainter(art, win, ink, fill,
+            // The rail's is small and never zoomed: its lines are under a
+            // pixel on an ordinary screen.
+            dpr: kind == 'lantern3' ? MediaQuery.devicePixelRatioOf(context) : null),
         child: Padding(
           padding: EdgeInsets.fromLTRB(
             win.left * width + pad,
@@ -90,18 +95,92 @@ class _LanternPainter extends CustomPainter {
   final Rect window;
   final Color ink;
   final Color? fill;
-  _LanternPainter(this.art, this.window, this.ink, this.fill);
+
+  /// Set: drawn from a smooth image made for this many pixels to the point
+  /// ([_smooth]), not as paths.
+  final double? dpr;
+  _LanternPainter(this.art, this.window, this.ink, this.fill, {this.dpr});
 
   @override
   void paint(Canvas canvas, Size size) {
     final r = Offset.zero & size;
     if (fill != null) fillBoxes(canvas, r, [window], fill!);
-    art.paint(canvas, r, ink);
+    final dpr = this.dpr;
+    if (dpr == null) return art.paint(canvas, r, ink);
+    final w = (size.width * dpr).round(), h = (size.height * dpr).round();
+    if (w < 1 || h < 1) return;
+    // On whole pixels, so it isn't blurred.
+    final m = canvas.getTransform();
+    double snap(double at) => (at * dpr).round() / dpr - at;
+    canvas.drawImageRect(
+      _smooth(art, ink, w, h),
+      Rect.fromLTWH(0, 0, w.toDouble(), h.toDouble()),
+      Rect.fromLTWH(snap(m[12]), snap(m[13]), w / dpr, h / dpr),
+      Paint()..filterQuality = FilterQuality.low,
+    );
   }
+
+  static final _images = <(ClassicArt, Color, int, int), ui.Image>{};
+
+  /// [art] in [ink], [w] × [h] pixels. A window drawn without smoothing
+  /// drops lines thinner than a pixel (they fall between two): this is
+  /// drawn four times the size, its lines at least a pixel thick, and
+  /// halved twice.
+  static ui.Image _smooth(ClassicArt art, Color ink, int w, int h) {
+    final key = (art, ink, w, h);
+    final kept = _images.remove(key);
+    if (kept != null) return _images[key] = kept;
+    const up = 4;
+    ui.Image draw(int w, int h, void Function(Canvas c, Rect r) paint) {
+      final rec = ui.PictureRecorder();
+      final r = Rect.fromLTWH(0, 0, w.toDouble(), h.toDouble());
+      paint(Canvas(rec, r), r);
+      final pic = rec.endRecording();
+      final image = pic.toImageSync(w, h);
+      pic.dispose();
+      return image;
+    }
+
+    final scale = w * up / art.width;
+    final more = up - _rule * scale;
+    var image = draw(w * up, h * up, (c, r) {
+      // Room at the edges for the thicker lines.
+      final box = more > 0 ? r.deflate(more / 2) : r;
+      art.paint(c, box, ink);
+      if (more <= 0) return;
+      c
+        ..translate(box.left, box.top)
+        ..scale(box.width / art.width, box.height / art.height);
+      final line = Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = more / scale
+        ..color = ink;
+      for (final p in art.paths) {
+        c.drawPath(p, line);
+      }
+    });
+    for (var f = up ~/ 2; f >= 1; f ~/= 2) {
+      final big = image;
+      image = draw(
+          w * f,
+          h * f,
+          (c, r) => c.drawImageRect(
+              big,
+              Rect.fromLTWH(0, 0, big.width.toDouble(), big.height.toDouble()),
+              r,
+              Paint()..filterQuality = FilterQuality.low));
+      big.dispose();
+    }
+    if (_images.length >= 8) _images.remove(_images.keys.first)!.dispose();
+    return _images[key] = image;
+  }
+
+  /// How thick the lantern's lines are, in its own units.
+  static const _rule = .32;
 
   @override
   bool shouldRepaint(_LanternPainter o) =>
-      o.art != art || o.ink != ink || o.fill != fill;
+      o.art != art || o.ink != ink || o.fill != fill || o.dpr != dpr;
 }
 
 /// A line of the page's details outside its frame, running along it:

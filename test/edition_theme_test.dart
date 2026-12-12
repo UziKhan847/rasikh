@@ -76,6 +76,12 @@ void main() {
     final indo = mushafPaperOf(s, kIndoPakPrint);
     expect(indo.mono, isTrue);
     expect(indo.frame, indo.ink, reason: 'its lanterns black');
+    const white = Color(0xFFFFFFFF);
+    expect((indo.paper, indo.bg), (white, white), reason: 'pure white, as printed');
+    expect(mushafPaperOf(s, 'indopak').paper, white, reason: 'the Indo-Pak text too');
+    s.appTheme = 'mono';
+    expect(mushafPaperOf(s, kIndoPakPrint).paper, white, reason: 'in the Mono theme too');
+    s.appTheme = 'light';
     s.mushafTajwid = true;
     final madani = mushafPaperOf(s, kOldMadani);
     expect(madani.frame, madani.ink, reason: 'the print\'s black ink');
