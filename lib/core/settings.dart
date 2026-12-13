@@ -352,6 +352,12 @@ class AppSettings extends ChangeNotifier implements DesignPrefs {
   /// 1405's with its tajwīd): lib/core/edition_theme.dart.
   bool matchMushaf = true;
 
+  /// The marks' export: lines from the words to their notes, and what its
+  /// file's name says (whose, which mark book, the pages, the date).
+  bool exportLines = true;
+  bool exportNameProfile = true, exportNameBook = true;
+  bool exportNamePages = true, exportNameDate = true;
+
   /// A whole printed page — its border, margins, header and footer — where
   /// the print has them (Indo-Pak); off: the text alone, filling the room.
   bool mushafMargins = false;
@@ -620,6 +626,11 @@ class AppSettings extends ChangeNotifier implements DesignPrefs {
     toolHintSeen = m['toolHintSeen'] ?? false;
     mushafTajwid = m['mushafTajwid'] ?? false;
     matchMushaf = m['matchMushaf'] ?? true;
+    exportLines = m['exportLines'] ?? true;
+    exportNameProfile = m['exportNameProfile'] ?? true;
+    exportNameBook = m['exportNameBook'] ?? true;
+    exportNamePages = m['exportNamePages'] ?? true;
+    exportNameDate = m['exportNameDate'] ?? true;
     mushafMargins = m['mushafMargins'] ?? false;
     reciter = m['reciter'] ?? 'tunaiji';
     readerLayout = m['readerLayout'] ?? 'cards';
@@ -722,6 +733,11 @@ class AppSettings extends ChangeNotifier implements DesignPrefs {
         'toolHintSeen': toolHintSeen,
         'mushafTajwid': mushafTajwid,
         'matchMushaf': matchMushaf,
+        'exportLines': exportLines,
+        'exportNameProfile': exportNameProfile,
+        'exportNameBook': exportNameBook,
+        'exportNamePages': exportNamePages,
+        'exportNameDate': exportNameDate,
         'mushafMargins': mushafMargins,
         'qfont': quranFontScale,
         'traceTol': traceTolerance,

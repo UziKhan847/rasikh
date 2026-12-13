@@ -38,10 +38,15 @@ void main() {
   test('an export\'s name: whose, marks, its pages, the date', () {
     final d = DateTime(2026, 11, 4);
     expect(marksPdfName('Zayd', 570, 573, d), 'Zayd_marks_570-573_2026-11-04.pdf');
-    expect(marksPdfName('Zayd', 7, 7, d), 'Zayd_marks_7-7_2026-11-04.pdf');
+    expect(marksPdfName('Zayd', 7, 7, d), 'Zayd_marks_7_2026-11-04.pdf');
     expect(marksPdfName('زيد علي', 1, 2, d), 'زيد_علي_marks_1-2_2026-11-04.pdf');
     expect(marksPdfName('a/b: c?', 1, 2, d), 'a_b_c_marks_1-2_2026-11-04.pdf');
     expect(marksPdfName(' ', 1, 2, d), 'Rasikh_marks_1-2_2026-11-04.pdf');
+    // The profile's, then the mark book's; once when they're the same.
+    expect(marksPdfName('Uzi', 1, 2, d, book: 'Furqan'), 'Uzi_Furqan_marks_1-2_2026-11-04.pdf');
+    expect(marksPdfName('Zayd', 1, 2, d, book: 'Zayd'), 'Zayd_marks_1-2_2026-11-04.pdf');
+    expect(marksPdfName('', 1, 2, d, book: 'Furqan'), 'Furqan_marks_1-2_2026-11-04.pdf');
+    expect(marksPdfName('Uzi', 1, 2, null, range: false), 'Uzi_marks.pdf');
   });
 
   testWidgets('Pages + report, the default, can choose "only pages with marks" '
@@ -203,9 +208,12 @@ void main() {
       expect(String.fromCharCodes(bytes.take(4)), '%PDF');
       // The page's marks in its corner's code, and all of them inside the PDF.
       final code = sheet.code!;
-      final qr = qrBoxOf(code.length);
+      final qr = qrBoxOf(code.length, sheet.height);
+      // The sheet ends under the page: the code beside its foot, not below.
+      expect(sheet.height, lessThan(sheet.pageY + sheet.page.height + 40));
+      expect(qr.left, greaterThan(sheet.pageX + sheet.page.width));
       expect(qr.right, lessThanOrEqualTo(595 - 14));
-      expect(qr.bottom, lessThanOrEqualTo(842 - 14));
+      expect(qr.bottom, lessThanOrEqualTo(sheet.height - 14));
       for (final (_, left, box) in sheet.notes) {
         if (!left) expect(box.bottom, lessThanOrEqualTo(qr.top), reason: 'notes stop above it');
       }
@@ -214,7 +222,11 @@ void main() {
       expect(((j['books'] as List).single as Map)['marks'] as List, hasLength(3),
           reason: 'the exported page\'s marks, not 2:255 on page 42');
       const keep = String.fromEnvironment('PAGES_PDF');
-      if (keep.isNotEmpty) File(keep).writeAsBytesSync(bytes);
+      if (keep.isNotEmpty) {
+        File(keep).writeAsBytesSync(bytes);
+        File(keep.replaceFirst('.pdf', '_lines.pdf'))
+            .writeAsBytesSync(await buildPagesPdf(([lined], pagesBookFile(e, [6]))));
+      }
     });
     await m.flush();
   });

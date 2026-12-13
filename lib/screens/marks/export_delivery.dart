@@ -102,12 +102,12 @@ Future<void> _open(String path) async {
 
 /// An image's file name, from its PDF's: `Zayd_marks_10_2026-11-05.png` with
 /// the muṣḥaf page it shows, else the PDF's own name and its place.
-@visibleForTesting
 String exportImageName(String pdfName, int index, int total, int? page, String ext) {
   final base = pdfName.endsWith('.pdf') ? pdfName.substring(0, pdfName.length - 4) : pdfName;
   if (page != null) {
-    final m = RegExp(r'_marks_[^_]+_(\d{4}-\d{2}-\d{2})$').firstMatch(base);
-    if (m != null) return '${base.substring(0, m.start)}_marks_${page}_${m.group(1)}.$ext';
+    // (Its range and its date may each have been left out.)
+    final m = RegExp(r'^(.*_)marks(?:_[\d.]+(?:-[\d.]+)?)?(_\d{4}-\d{2}-\d{2})?$').firstMatch(base);
+    if (m != null) return '${m[1]}marks_$page${m[2] ?? ''}.$ext';
   }
   return total == 1 ? '$base.$ext' : '${base}_${index + 1}.$ext';
 }

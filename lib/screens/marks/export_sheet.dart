@@ -219,8 +219,6 @@ class _ExportSheetState extends State<_ExportSheet> {
   late ReviewStatus _status = widget.draft?.status ?? widget.status;
   late bool _onlyMarked = widget.draft?.onlyMarked ?? false;
 
-  /// Lines from the marks to their notes: as last chosen (this run).
-  static bool _lines = false;
   late _Period _period = widget.draft?.period ?? _Period.all;
   late DateTimeRange? _range = widget.draft?.range;
   late ReportGrouping _group = widget.draft?.group ?? ReportGrouping.surah;
@@ -332,7 +330,7 @@ class _ExportSheetState extends State<_ExportSheet> {
         status: _status,
         // Everything: only the pages with marks (not 604 bare ones).
         onlyMarked: _onlyMarked || _scope == _Scope.all || ids != null,
-        lines: _lines,
+        lines: SettingsScope.of(context).exportLines,
         ids: ids,
         ayahs: _verses,
       );
@@ -365,11 +363,28 @@ class _ExportSheetState extends State<_ExportSheet> {
     }
   }
 
+  /// The file's name as it stands (the first one's, for images); null:
+  /// nothing to export.
+  String? _fileName(Report? report, List<int> sheets) {
+    if (report?.isEmpty ?? sheets.isEmpty) return null;
+    final asked = _scope == _Scope.all || _pages.isEmpty ? null : _pages;
+    final pages = report == null
+        ? sheets
+        : (_kind == ExportKind.both && _onlyMarked ? null : asked) ?? reportPages(report);
+    final book = widget.store.books.where((b) => b.id == widget.bookId).firstOrNull?.name ?? '';
+    final pdf = exportPdfName(context, book, pages.first, pages.last, verses: _versesName);
+    if (_format == ExportFormat.pdf) return pdf;
+    // (A report's images are numbered: how many isn't known until it's made.)
+    return exportImageName(
+        pdf, 0, 2, _kind == ExportKind.pages ? pages.first : null, _format.name);
+  }
+
   @override
   Widget build(BuildContext context) {
     final l = context.l10n;
     final p = pal(context);
-    final mp = markPaletteFor(p, mono: SettingsScope.of(context).appTheme == 'mono');
+    final s = SettingsScope.of(context);
+    final mp = markPaletteFor(p, mono: s.appTheme == 'mono');
     final pages = _pages;
     final report = _kind == ExportKind.pages ? null : _report(pages);
     final sheets = _kind == ExportKind.pages ? _pagesExport(pages).chosenPages() : const <int>[];
@@ -592,8 +607,8 @@ class _ExportSheetState extends State<_ExportSheet> {
                 contentPadding: EdgeInsets.zero,
                 title: Text(l.ppLines, style: uiStyle(context, size: 14.5)),
                 subtitle: Text(l.ppLinesSub, style: uiStyle(context, size: 12.5)),
-                value: _lines,
-                onChanged: (v) => setState(() => _lines = v),
+                value: s.exportLines,
+                onChanged: (v) => s.update(() => s.exportLines = v),
               ),
             if (_kind != ExportKind.pages) ...[
               QSectionLabel(l.rpPeriod),
@@ -638,6 +653,27 @@ class _ExportSheetState extends State<_ExportSheet> {
                 onChanged: (v) => setState(() => _group = v),
               ),
             ],
+            QSectionLabel(l.exFileName),
+            if (_fileName(report, sheets) case final name?)
+              Text(name,
+                  key: const ValueKey('export-name'),
+                  // As a file manager shows it, in Arabic and Urdu too.
+                  textDirection: TextDirection.ltr,
+                  style: uiStyle(context, size: 13.5, color: p.ink2)),
+            for (final (key, label, value, set) in [
+              ('profile', l.exNameProfile, s.exportNameProfile, (bool v) => s.exportNameProfile = v),
+              ('book', l.exNameBook, s.exportNameBook, (bool v) => s.exportNameBook = v),
+              ('pages', l.exNamePages, s.exportNamePages, (bool v) => s.exportNamePages = v),
+              ('date', l.exNameDate, s.exportNameDate, (bool v) => s.exportNameDate = v),
+            ])
+              SwitchListTile(
+                key: ValueKey('export-name-$key'),
+                contentPadding: EdgeInsets.zero,
+                dense: true,
+                title: Text(label, style: uiStyle(context, size: 14.5)),
+                value: value,
+                onChanged: (v) => s.update(() => set(v)),
+              ),
           ],
         ),
               ),
@@ -741,7 +777,6 @@ Future<void> makePagesReportPdf(
     showQToast(context, '$error');
     return;
   }
-  final name = marksPdfName(exportOwnerName(context, report.bookName), pages.first,
-      pages.last, DateTime.now(), verses: verses);
+  final name = exportPdfName(context, report.bookName, pages.first, pages.last, verses: verses);
   await deliverExport(context, bytes, name, out);
 }

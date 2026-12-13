@@ -194,7 +194,7 @@ void main() {
           ..sort((a, b) => a.top.compareTo(b.top));
         for (var i = 0; i < boxes.length; i++) {
           expect(boxes[i].top, greaterThanOrEqualTo(0));
-          expect(boxes[i].bottom, lessThanOrEqualTo(842 - 40), reason: 'above the foot');
+          expect(boxes[i].bottom, lessThanOrEqualTo(sheet.height - 36), reason: 'above the foot');
           if (i > 0) {
             expect(boxes[i].top, greaterThanOrEqualTo(boxes[i - 1].bottom), reason: 'none over another');
           }

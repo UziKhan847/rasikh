@@ -34,7 +34,7 @@ import 'export_sheet.dart';
 import '../../ui/bidi.dart';
 import 'export_delivery.dart' show ExportOut, deliverExport;
 import 'report_pdf.dart'
-    show PdfImage, ReportPdfInput, addReportPages, exportOwnerName, marksPdfName, numberBadge, paintTextImage;
+    show PdfImage, ReportPdfInput, addReportPages, exportPdfName, numberBadge, paintTextImage;
 
 // The muṣḥaf's pages as a PDF, to hand to a student: each page as the app
 // draws it, its marks on it, and in the margin beside each mark its comment
@@ -207,6 +207,10 @@ class _Never implements Listenable {
 /// A4, points.
 const _paperW = 595.0, _paperH = 842.0;
 
+/// Under the muṣḥaf page, for the foot: a sheet of pages with notes ends
+/// there, no taller than what's on it.
+const _footH = 36.0;
+
 /// The outer margin, a margin's notes, and the gap between them and the
 /// page — notes on both sides of it, each in the one nearer its word.
 const _outer = 14.0, _noteW = 76.0, _gap = 8.0;
@@ -245,15 +249,23 @@ class PrintSheet {
   /// The page's marks as a QR code's squares, for its corner (see
   /// [PageCode]): a printed copy photographed back in.
   final List<List<bool>>? code;
+
+  /// The sheet's height (its width is A4's).
+  final double height;
   const PrintSheet(this.page, this.pageX, this.pageY, this.texts,
-      [this.badges = const [], this.notes = const [], this.leaders = const [], this.code]);
+      [this.badges = const [],
+      this.notes = const [],
+      this.leaders = const [],
+      this.code,
+      this.height = _paperH]);
 }
 
-/// Where a sheet's QR code is: its corner, the paper's bottom right, inside
-/// what printers can reach. [squares]: the code's width in squares.
-Rect qrBoxOf(int squares) {
+/// Where a sheet's QR code is: its corner, the bottom right of a sheet
+/// [height] tall, inside what printers can reach. [squares]: the code's
+/// width in squares.
+Rect qrBoxOf(int squares, [double height = _paperH]) {
   final side = (squares + 4) * kQrModule;
-  return Rect.fromLTWH(_paperW - 16 - side, _paperH - 16 - side, side, side);
+  return Rect.fromLTWH(_paperW - 16 - side, height - 16 - side, side, side);
 }
 
 /// [e]'s marks on [page], as its QR code's squares (null: none on it).
@@ -316,8 +328,7 @@ Future<void> makePagesPdf(BuildContext context, PagesExport e,
     return;
   }
   final book = e.store.books.where((b) => b.id == e.bookId).firstOrNull?.name ?? '';
-  final name = marksPdfName(
-      exportOwnerName(context, book), pages.first, pages.last, DateTime.now(), verses: verses);
+  final name = exportPdfName(context, book, pages.first, pages.last, verses: verses);
   await deliverExport(context, bytes, name, out, pages: pages);
 }
 
@@ -380,7 +391,7 @@ Future<List<PrintSheet>> preparePages(
   var done = 0;
   for (final page in pages) {
     final code = pageCodeOf(e, page, book);
-    final qr = code == null ? null : qrBoxOf(code.length);
+    var qr = code == null ? null : qrBoxOf(code.length);
     // Compact: the page clear of the code in the corner.
     final roomH = compact && qr != null ? qr.top - 6 - pageY : _paperH - pageY - 40;
     final box = MushafGeometry.pageBox(
@@ -429,12 +440,15 @@ Future<List<PrintSheet>> preparePages(
       ..add((mid, x + (size.width - mid.width) / 2, headY))
       ..add((right, x + size.width - right.width, headY));
     // ── the foot: whose marks, and when ──
-    final foot = await text('$book · $today',
-        size: 7.5, color: sub, width: math.min(size.width, (qr?.left ?? _paperW) - x - 8));
-    texts.add((foot, x, _paperH - 26));
+    Future<void> addFoot(double height) async {
+      final foot = await text('$book · $today',
+          size: 7.5, color: sub, width: math.min(size.width, (qr?.left ?? _paperW) - x - 8));
+      texts.add((foot, x, height - 26));
+    }
 
     // ── compact: a numbered badge at each mark's word ──
     if (compact) {
+      await addFoot(_paperH);
       final badges = <(double, double, int, int)>[];
       for (final m in e.marksByPage[page] ?? const <Mark>[]) {
         final n = numbers[m.id];
@@ -475,13 +489,35 @@ Future<List<PrintSheet>> preparePages(
       pending.add(_Note(k + 1, at, colour, comment.isEmpty ? typeLabel[m.type]! : comment,
           left: at.center.dx < x + size.width / 2));
     }
+    final sides = {
+      for (final left in [true, false])
+        left: pending.where((n) => n.left == left).toList()
+          ..sort((a, b) =>
+              a.at.top != b.at.top ? a.at.top.compareTo(b.at.top) : a.n.compareTo(b.n)),
+    };
+    // The sheet ends under the page: the code beside the page's foot, in the
+    // right margin (under the page, if it's too wide for that). Taller, up to
+    // A4, only for more notes than fit beside the page.
+    final pageEnd = y + size.height;
+    final codeH = qr == null ? 0.0 : qr.height + 16 + 6;
+    var sheetH = pageEnd + _footH;
+    if (qr != null && qr.left < x + size.width + 4) sheetH = pageEnd + 2 + codeH;
+    for (final MapEntry(key: left, value: side) in sides.entries) {
+      var stack = y - 8;
+      for (final n in side) {
+        final img = await text(n.label, width: _noteW, family: 'NotoNaskhArabic');
+        stack += _badge + 2 + img.height + 6;
+      }
+      final need = stack - 6 + (!left && qr != null ? codeH : _footH);
+      sheetH = math.max(sheetH, math.min(need, _paperH));
+    }
+    if (code != null) qr = qrBoxOf(code.length, sheetH);
+    await addFoot(sheetH);
     final notes = <(int, bool, Rect)>[];
     final leaders = <(List<double>, int)>[];
-    for (final leftSide in [true, false]) {
+    for (final MapEntry(key: leftSide, value: side) in sides.entries) {
       // The right margin stops above the code in its corner.
-      final bottom = !leftSide && qr != null ? qr.top - 6 : _paperH - 40;
-      final side = pending.where((n) => n.left == leftSide).toList()
-        ..sort((a, b) => a.at.top != b.at.top ? a.at.top.compareTo(b.at.top) : a.n.compareTo(b.n));
+      final bottom = !leftSide && qr != null ? qr.top - 6 : sheetH - _footH;
       if (side.isEmpty) continue;
       // Each as level with its word as the ones above leave it; as many as
       // there are fit the margin: smaller if need be (to 5.5 pt), then the
@@ -492,6 +528,7 @@ Future<List<PrintSheet>> preparePages(
       while (true) {
         laid.clear();
         var below = y - 8;
+        var stack = below; // where they'd end, one right under the other
         for (final n in side) {
           final shown = cut > 0 && n.label.length > cut ? '${n.label.substring(0, cut)}…' : n.label;
           // The notes in Noto Naskh Arabic, Arabic or not: all alike.
@@ -499,15 +536,16 @@ Future<List<PrintSheet>> preparePages(
           final top = math.max(n.at.top - _badge / 2, below);
           laid.add((n, img, top));
           below = top + _badge + 2 + img.height + 6;
+          stack += _badge + 2 + img.height + 6;
         }
-        if (below - 6 <= bottom || (fontSize <= 5.5 && cut > 0 && cut <= 24)) break;
+        if (stack - 6 <= bottom || (fontSize <= 5.5 && cut > 0 && cut <= 24)) break;
         if (fontSize > 5.5) {
           fontSize = math.max(5.5, fontSize * .88);
         } else {
           cut = cut == 0 ? 120 : (cut * .7).round();
         }
       }
-      // Still past the foot: the last ones moved up, as little as will do.
+      // Past the foot: the last ones moved up, as little as will do.
       var limit = bottom;
       for (var i = laid.length - 1; i >= 0; i--) {
         final (n, img, top) = laid[i];
@@ -537,7 +575,7 @@ Future<List<PrintSheet>> preparePages(
         }
       }
     }
-    sheets.add(PrintSheet(image, x, y, texts, badges, notes, leaders, code));
+    sheets.add(PrintSheet(image, x, y, texts, badges, notes, leaders, code, sheetH));
     onProgress?.call(++done);
     await Future<void>.delayed(Duration.zero);
   }
@@ -649,7 +687,7 @@ Future<(PdfImage, Map<(int, int), Rect>)> _paintOffscreen(
   return (PdfImage(png, size.width, size.height), words);
 }
 
-/// Lays the sheets out as an A4 PDF. Pure: runs in another isolate.
+/// Lays the sheets out as a PDF, A4 wide. Pure: runs in another isolate.
 Future<Uint8List> buildPagesPdf((List<PrintSheet>, String?) m) async {
   final doc = pw.Document(creator: 'Rāsikh Muṣḥaf');
   addPageSheets(doc, m.$1);
@@ -673,7 +711,7 @@ void addPageSheets(pw.Document doc, List<PrintSheet> sheets) {
       pw.Image(pw.MemoryImage(i.png), width: i.width, height: i.height);
   for (final s in sheets) {
     doc.addPage(pw.Page(
-      pageFormat: PdfPageFormat.a4,
+      pageFormat: PdfPageFormat(_paperW, s.height),
       margin: pw.EdgeInsets.zero,
       build: (_) => pw.Stack(children: [
         pw.Positioned(left: s.pageX, top: s.pageY, child: image(s.page)),
@@ -683,7 +721,7 @@ void addPageSheets(pw.Document doc, List<PrintSheet> sheets) {
         if (s.leaders.isNotEmpty)
           pw.Positioned.fill(
             child: pw.CustomPaint(
-              size: const PdfPoint(_paperW, _paperH),
+              size: PdfPoint(_paperW, s.height),
               painter: (canvas, size) {
                 for (final (pts, colour) in s.leaders) {
                   canvas
@@ -703,7 +741,9 @@ void addPageSheets(pw.Document doc, List<PrintSheet> sheets) {
           pw.Positioned(left: x - 6, top: y - 6, child: numberBadge(n, colour, size: 11)),
         if (s.code case final code?)
           pw.Positioned(
-              left: qrBoxOf(code.length).left, top: qrBoxOf(code.length).top, child: qrWidget(code)),
+              left: qrBoxOf(code.length, s.height).left,
+              top: qrBoxOf(code.length, s.height).top,
+              child: qrWidget(code)),
       ]),
     ));
   }

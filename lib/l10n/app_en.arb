@@ -1656,5 +1656,10 @@
   "stLeftovers": "Unfinished downloads",
   "setMatchMushaf": "Match the muṣḥaf",
   "setMatchMushafSub": "Colours from the muṣḥaf you read: Indo-Pak in black and white, Bahrainy in its blue and gold, Madani 1405 with its tajwīd in its blue.",
-  "styleSetByMushaf": "Set by the muṣḥaf: turn off Match the muṣḥaf in Settings → Appearance to choose."
+  "styleSetByMushaf": "Set by the muṣḥaf: turn off Match the muṣḥaf in Settings → Appearance to choose.",
+  "exFileName": "File name",
+  "exNameProfile": "Include profile name",
+  "exNameBook": "Include mark book name",
+  "exNamePages": "Include pages or verses",
+  "exNameDate": "Include date"
 }

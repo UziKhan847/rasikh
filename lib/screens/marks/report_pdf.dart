@@ -8,6 +8,7 @@ import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 
 import 'export_delivery.dart' show ExportOut, deliverExport;
+import '../../core/settings.dart';
 import '../../core/l10n.dart';
 import '../../core/marks/marks_model.dart';
 import '../../core/marks/marks_store.dart';
@@ -48,24 +49,41 @@ Future<void> showReportSheet(
 
 // ─────────────────────────── making the report ───────────────────────────
 
-/// An export's file name: `[name]_marks_[first]-[last]_[date].pdf`, with
-/// [name] kept as it's written (Arabic too), less what a file name can't hold.
-/// Exported by verses, those are the range ([verses], `2.255-3.10`).
-String marksPdfName(String name, int first, int last, DateTime date, {String? verses}) {
-  final safe = name
+/// An export's file name: `[name]_[book]_marks_[first]-[last]_[date].pdf`,
+/// with the names kept as they're written (Arabic too), less what a file
+/// name can't hold; once, if they're the same. Exported by verses, those are
+/// the range ([verses], `2.255-3.10`). No [range] or [date]: left out.
+String marksPdfName(String name, int first, int last, DateTime? date,
+    {String? verses, String book = '', bool range = true}) {
+  String safe(String s) => s
       .replaceAll(RegExp(r'[\\/:*?"<>|\s]+'), '_')
-      .replaceAll(RegExp(r'^_+|_+$'), '');
-  return '${safe.isEmpty ? 'Rasikh' : safe}_marks_${verses ?? '$first-$last'}_'
-      '${DateFormat('yyyy-MM-dd').format(date)}.pdf';
+      .replaceAll(RegExp(r'^[_.]+|_+$'), '');
+  final who = {safe(name), safe(book)}..remove('');
+  return '${[
+    if (who.isEmpty) 'Rasikh' else ...who,
+    'marks',
+    if (range) verses ?? (first == last ? '$first' : '$first-$last'),
+    if (date != null) DateFormat('yyyy-MM-dd').format(date),
+  ].join('_')}.pdf';
 }
 
-/// Whose an export is: the profile's name, else the mark book's (the default
-/// profile has none of its own).
-String exportOwnerName(BuildContext context, String bookName) {
+/// An export's file name, with what the settings say goes in it.
+String exportPdfName(BuildContext context, String bookName, int first, int last,
+    {String? verses}) {
+  final s = SettingsScope.of(context);
+  return marksPdfName(s.exportNameProfile ? exportOwnerName(context) : '', first, last,
+      s.exportNameDate ? DateTime.now() : null,
+      verses: verses,
+      book: s.exportNameBook ? bookName : '',
+      range: s.exportNamePages);
+}
+
+/// Whose an export is: the profile's name, else the account's (the default
+/// profile may have none of its own: '').
+String exportOwnerName(BuildContext context) {
   final profile = ProfileScope.maybeOf(context)?.active.name.trim() ?? '';
   if (profile.isNotEmpty) return profile;
-  final me = MarksScope.maybeOf(context)?.me.displayName.trim() ?? '';
-  return me.isEmpty ? bookName : me;
+  return MarksScope.maybeOf(context)?.me.displayName.trim() ?? '';
 }
 
 /// Each mark of [report], numbered in the report's order (by mark id).
@@ -129,8 +147,7 @@ Future<void> makeReport(BuildContext context, Report report, String script,
   }
   final marked = reportPages(report);
   final (first, last) = pageRange ?? (marked.first, marked.last);
-  final name = marksPdfName(
-      exportOwnerName(context, report.bookName), first, last, DateTime.now(), verses: verses);
+  final name = exportPdfName(context, report.bookName, first, last, verses: verses);
   await deliverExport(context, bytes, name, out);
 }
 

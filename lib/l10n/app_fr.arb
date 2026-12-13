@@ -1118,5 +1118,10 @@
   "stLeftovers": "Téléchargements inachevés",
   "setMatchMushaf": "Couleurs du muṣḥaf",
   "setMatchMushafSub": "Les couleurs du muṣḥaf que vous lisez : l’indo-pakistanais en noir et blanc, le bahreïni en bleu et or, Médine 1405 avec tajwīd en son bleu.",
-  "styleSetByMushaf": "Fixé par le muṣḥaf : désactivez Couleurs du muṣḥaf dans Réglages → Apparence pour choisir."
+  "styleSetByMushaf": "Fixé par le muṣḥaf : désactivez Couleurs du muṣḥaf dans Réglages → Apparence pour choisir.",
+  "exFileName": "Nom du fichier",
+  "exNameProfile": "Inclure le nom du profil",
+  "exNameBook": "Inclure le nom du carnet",
+  "exNamePages": "Inclure les pages ou versets",
+  "exNameDate": "Inclure la date"
 }
