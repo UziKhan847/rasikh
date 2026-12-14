@@ -44,11 +44,11 @@ class MushafAtlas {
   /// rounding is left to spread.
   final bool justified;
 
-  /// Lines the layout narrowed (format 4), by their first token: how many
-  /// tokens the line holds, and the factor it's drawn across at — its
-  /// glyphs keep their full width in the atlas, the line is squeezed as
-  /// it's drawn.
-  final Map<int, (int, double)> squeeze;
+  /// Lines the layout narrowed or wrote smaller (format 4), by their first
+  /// token: how many tokens the line holds, and the factors it's drawn at
+  /// across and (format 5; else 1) down — its glyphs keep their full size in
+  /// the atlas, the line is scaled as it's drawn.
+  final Map<int, (int, double, double)> squeeze;
 
   MushafAtlas._(
     this.upem,
@@ -256,7 +256,7 @@ class MushafAtlas {
     align();
     final tjStart = u32s(tokenCount + 1);
     final pairs = u8s(tjStart[tokenCount] * 2);
-    final squeeze = <int, (int, double)>{};
+    final squeeze = <int, (int, double, double)>{};
     if (version >= 4) {
       align();
       final n = u32();
@@ -264,8 +264,9 @@ class MushafAtlas {
       final count = u32s(n);
       final f = bytes.buffer.asFloat32List(o, n);
       o += n * 4;
+      final down = version >= 5 ? bytes.buffer.asFloat32List(o, n) : null;
       for (var i = 0; i < n; i++) {
-        squeeze[first[i]] = (count[i], f[i]);
+        squeeze[first[i]] = (count[i], f[i], down?[i] ?? 1);
       }
     }
     return MushafAtlas._(

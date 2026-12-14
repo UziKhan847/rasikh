@@ -1,16 +1,16 @@
-"""Turns a DigitalKhatt New Madani glyph atlas (docs/mushaf_atlas_compact.zip:
+"""Turns a DigitalKhatt New Madani glyph atlas (the atlas zip, or docs/new_generated_1422.zip holding it:
 the whole muṣḥaf drawn from one sheet of DigitalKhatt New Madina glyphs, page
 by page, in the printed New Madani's own layout) into the generated Madani
 muṣḥaf's atlas, in the app's own format:
 
     assets/quran/atlas/uthmani.bin            words, glyph places, sheets
-    assets/quran/atlas/uthmani_90_0.png       the 2048 sheet (phones)
-    assets/quran/atlas/uthmani_180_0.png      the 4096 sheet (larger, zoom)
+    assets/quran/atlas/uthmani_86_0.png       the 2048 sheet (phones)
+    assets/quran/atlas/uthmani_172_0.png      the 4096 sheet (larger, zoom)
     assets/quran/mushaf_line_em_uthmani.json  each line's width, em
     assets/quran/mushaf_page_ratio_uthmani.json  each page's shape (3–604)
     assets/quran/mushaf_u_layout.json         line breaks, as the print's
 
-    tool/mushaf_atlas/.venv/bin/python tool/mushaf_atlas/from_dk_atlas.py [docs/mushaf_atlas_compact.zip]
+    tool/mushaf_atlas/.venv/bin/python tool/mushaf_atlas/from_dk_atlas.py [docs/new_generated_1422.zip]
 
 (The venv of gen_atlas.py: see its setup. HarfBuzz ties each glyph to its
 letters, for tajwīd.)
@@ -29,8 +29,9 @@ page is cut back into the app's tokens:
     word, ۩ and the sajda line (s7v206d1P / LN) to the word holding ۩ —
     where the app's text has them;
   - the sūrah name and basmala rows are left out: the app draws those.
-A line the layout narrowed (its own segment, scaled across) keeps its glyphs
-at full width and its factor, which the app applies when drawing it.
+A line the layout narrowed (its own segment, scaled across) or wrote smaller
+(its glyphs' own scale) keeps its glyphs at full size and its two factors,
+across and down, which the app applies when drawing it.
 
 Tajwīd colours single letters: each word is shaped with the atlas's own font
 (HarfBuzz), which gives every glyph its letter; the atlas's glyphs are the
@@ -60,7 +61,9 @@ from gen_atlas import char_rules, reader_word_ranges  # noqa: E402
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
 OUT = os.path.join(ROOT, 'assets', 'quran', 'atlas')
-VERSION = 4  # 3: justified lines; 4: + u32 token words, narrowed lines
+# 3: justified lines; 4: + u32 token words, narrowed lines; 5: + lines written
+# smaller (a factor down as well as across).
+VERSION = 5
 FULL = 0x8000  # a glyph id's top bit: drawn at full width on a narrowed line
 
 
@@ -86,8 +89,11 @@ ID = re.compile(r'^s(\d+)(?:v(\d+)(?:w(\d+)|(E)|qf(\d+)|d(\d+)(P|LN))?|(NM|BM))$
 
 
 def main():
-    src = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, 'docs', 'mushaf_atlas_compact.zip')
+    src = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, 'docs', 'new_generated_1422.zip')
     z = zipfile.ZipFile(src)
+    inner = [n for n in z.namelist() if re.match(r'mushaf_atlas_compact.*\.zip$', n)]
+    if inner:  # the delivery's zip, the atlas's in it
+        z = zipfile.ZipFile(io.BytesIO(z.read(inner[0])))
     man = json.loads(z.read('manifest.json'))
     em_mm = man['bodyEmMm']
     pad = man['atlas']['padding']
@@ -146,7 +152,7 @@ def main():
         lines.append((pg, li, st, starts[k + 1][2] if k + 1 < len(starts) else len(tok)))
 
     # ── every page's glyphs, given to their tokens ──
-    glyphs = [[] for _ in tok]  # (sprite, origin x, origin y, ink l, ink r, kind, segment)
+    glyphs = [[] for _ in tok]  # (sprite, origin x, origin y, ink l, ink r, kind, segment, scale)
     skipped = Counter()
     sizes = {}
     for p in range(1, 605):
@@ -214,8 +220,6 @@ def main():
                         by_rect[key] = si
                     sp = sprites[si]
                     scos, _, tx, ty = (float(x) for x in tr[i])
-                    if abs(scos - body_scale) > 1e-4:
-                        sys.exit(f'page {p}: {e["id"]} drawn at another size')
                     ox, oy = sp['origin']
                     w_px = sp['rect'][2]
                     if kind == 'marker' and sp['kind'] == 'ayahFrame':
@@ -229,7 +233,7 @@ def main():
                         return o_x + sx_ * x
                     glyphs[t].append((si, page_x(tx + scos * ox), ty + scos * oy,
                                       page_x(tx + scos * pad), page_x(tx + scos * (w_px - pad)),
-                                      kind_g, (o_x, sx_)))
+                                      kind_g, (o_x, sx_), round(scos / body_scale, 4)))
     missing = [t for t in range(len(tok)) if not glyphs[t]]
     if missing:
         sys.exit(f'{len(missing)} tokens drawn nowhere, e.g. {[tok[t] for t in missing[:5]]}')
@@ -238,7 +242,7 @@ def main():
     tok_shape = [None] * len(tok)
     tok_adv = [0] * len(tok)
     tok_gap = [0] * len(tok)
-    squeeze = []  # (first token, factor) of narrowed lines
+    squeeze = []  # (first token, tokens, factor across, factor down)
     widths = {}
     for pg, li, st, end in lines:
         ys = Counter(round(gl[2], 2) for t in range(st, end) for gl in glyphs[t] if gl[5] == 'word')
@@ -249,11 +253,33 @@ def main():
         if len(narrowed) > 1:
             sys.exit(f'page {pg} line {li}: words in different segments')
         o_x, sx = narrowed.pop() if narrowed else (0.0, 1.0)
-        if abs(sx - 1) > 1e-6:
-            squeeze.append((st, end - st, sx))
+        # The size the line is written at: one for all its glyphs.
+        # (A sajda's overline may stand over another line, at that one's size:
+        # see below.)
+        sizes_l = {gl[7] for t in range(st, end) for gl in glyphs[t] if gl[5] != 'sajdaLine'}
+        if max(sizes_l) - min(sizes_l) > 1e-3:
+            sys.exit(f'page {pg} line {li}: glyphs at different sizes {sizes_l}')
+        sy = max(sizes_l)
+        if abs(sy - 1) < 1e-3:
+            sy = 1.0
+        fx = sx * sy  # across, all told
+        for t in range(st, end):
+            for k, gl in enumerate(glyphs[t]):
+                if gl[5] == 'sajdaLine' and abs(gl[7] / sy - 1) > 1e-3:
+                    # Drawn at this line's size: a strip that much longer or
+                    # shorter, so it still spans its words.
+                    s = sprites[gl[0]]
+                    x, y, w, h = s['rect']
+                    w2 = round(w * gl[7] / sy)
+                    if x + w2 > man['sprites'][0]['rect'][0] + man['sprites'][0]['rect'][2]:
+                        sys.exit(f'page {pg}: no room for the sajda line')
+                    sprites.append({**s, 'i': len(sprites), 'rect': [x, y, w2, h]})
+                    glyphs[t][k] = (len(sprites) - 1, *gl[1:])
+        if abs(fx - 1) > 1e-6:
+            squeeze.append((st, end - st, fx, sy))
 
         def local(x):
-            return (x - o_x) / sx
+            return (x - o_x) / fx
 
         # Each token's ink; a full line (reaching both of the page's edges,
         # as DigitalKhatt justifies it) spans the page exactly: its end
@@ -280,7 +306,7 @@ def main():
             # (its āyah frame, a glyph with a narrowed sprite of its own) is
             # drawn at its own width: flagged in its id's top bit.
             tok_shape[t] = tuple((gl[0] | (FULL if gl[6] != (o_x, sx) else 0),
-                                  round((local(gl[1]) - left) * U), round((base - gl[2]) * U))
+                                  round((local(gl[1]) - left) * U), round((base - gl[2]) / sy * U))
                                  for gl in order)
             tok_adv[t] = round((right - left) * U)
         for k in range(end - st):
@@ -288,7 +314,7 @@ def main():
                 # Right to left: the next token is to the left of this one.
                 tok_gap[st + k] = round((ext[k][0] - ext[k + 1][1]) * U)
         width = ext[0][1] - ext[-1][0]
-        widths.setdefault(pg, {})[li] = round(width * sx / em_mm, 3)
+        widths.setdefault(pg, {})[li] = round(width * fx / em_mm, 3)
 
     # ── tajwīd: each glyph's letter, then the letter's rule ──
     with tempfile.NamedTemporaryFile(suffix='.otf') as ff:
@@ -370,7 +396,9 @@ def main():
     words = [None] * len(variants)
     for (adv, shape), w in variants.items():
         words[w] = (adv, shape)
-    print(f'{len(tok)} tokens, {len(words)} distinct shapes, {len(squeeze)} narrowed lines; '
+    print(f'{len(tok)} tokens, {len(words)} distinct shapes, {len(squeeze)} narrowed lines, '
+          f'{sum(q[3] != 1 for q in squeeze)} of them written smaller '
+          f'(least {min(q[3] for q in squeeze):.3f}); '
           f'left to the app: {dict(skipped)}')
     assert max(tok_adv) < 65536 and min(tok_gap) > -32768 and max(tok_gap) < 32768
 
@@ -379,7 +407,8 @@ def main():
         if name.startswith('uthmani_') and name.endswith('.png'):
             os.remove(os.path.join(OUT, name))
     tiers = []
-    for em, file, half in ((90, man['atlasHalf']['file'], True), (180, man['atlas']['file'], False)):
+    for em, file, half in ((86, man['atlasHalf']['file'], True), (172, man['atlas']['file'], False)):
+        assert em == man['atlasHalf' if half else 'atlas']['emPx']
         img = Image.open(io.BytesIO(z.read(file)))
         img.save(os.path.join(OUT, f'uthmani_{em}_0.png'), optimize=True)
         f = .5 if half else 1
@@ -450,11 +479,12 @@ def main():
     out += tj_start.tobytes()
     out += np.array([v for p in pairs for v in p], '<u1').tobytes()
     align()
-    # Narrowed lines: first token, token count, factor.
+    # Narrowed lines: first token, token count, factor across, factor down.
     out += struct.pack('<I', len(squeeze))
-    out += np.array([t for t, _, _ in squeeze], '<u4').tobytes()
-    out += np.array([n for _, n, _ in squeeze], '<u4').tobytes()
-    out += np.array([f for _, _, f in squeeze], '<f4').tobytes()
+    out += np.array([q[0] for q in squeeze], '<u4').tobytes()
+    out += np.array([q[1] for q in squeeze], '<u4').tobytes()
+    out += np.array([q[2] for q in squeeze], '<f4').tobytes()
+    out += np.array([q[3] for q in squeeze], '<f4').tobytes()
     with open(os.path.join(OUT, 'uthmani.bin'), 'wb') as f:
         f.write(out)
     print(f'uthmani.bin: {len(out) / 1e6:.2f} MB')

@@ -1696,6 +1696,7 @@ class _MushafPageScreenState extends State<MushafPageScreen>
     }
     _marking.dispose();
     _marksLayer.dispose();
+    _moving.dispose();
     MushafLineScheduler.reset();
     _releaseOriginal();
     _dockLeftOn.dispose();
@@ -1903,12 +1904,21 @@ class _MushafPageScreenState extends State<MushafPageScreen>
     PerfLog.where = 'muṣḥaf p.${i + 1}';
   }
 
+  /// On while the pages move: each is drawn once into an image, and the swipe
+  /// moves that. A typeset page is some 1,300 sprites (every letter and mark
+  /// its own; a print's page, its ink in whole shapes, under 300), and drawing
+  /// two of them again every frame is what made swipes drop frames. At rest
+  /// they're drawn live: sharp, and up to date with every mark and word lit.
+  final _moving = SnapshotController();
+
   bool _onScroll(ScrollNotification n) {
     if (n.depth != 0 || n.metrics.axis != Axis.horizontal) return false;
     if (n is ScrollStartNotification) {
       MushafLineScheduler.scrolling = true;
+      _moving.allowSnapshotting = _original == null && !_zoom;
     } else if (n is ScrollEndNotification) {
       MushafLineScheduler.scrolling = false;
+      _moving.allowSnapshotting = false;
       final p = _pendingPage;
       _pendingPage = null;
       // The bars follow through _pageN; the screen itself isn't rebuilt.
@@ -3295,7 +3305,12 @@ class _MushafPageScreenState extends State<MushafPageScreen>
               : const NoPointerScrollPhysics(),
           itemCount: count,
           onPageChanged: onPage,
-          itemBuilder: builder,
+          itemBuilder: (context, i) => SnapshotWidget(
+            controller: _moving,
+            mode: SnapshotMode.permissive,
+            autoresize: true,
+            child: builder(context, i),
+          ),
         ),
       ),
     ),

@@ -128,6 +128,9 @@ void main() {
     // Right of the spread, left of the dock: no page there, still the pager.
     await tester.flingFrom(const Offset(1300, 450), const Offset(400, 0), 2000);
     await settle(tester);
+    // To the end of the turn: until then the gutter can be under the point.
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pump();
     expect(pageAt(mid), isNot(pageBefore), reason: 'the spread turned');
   });
 

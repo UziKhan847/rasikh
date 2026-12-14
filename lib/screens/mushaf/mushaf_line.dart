@@ -474,14 +474,15 @@ class AtlasGeometry {
   /// Per sheet: transforms, source rects, and each sprite's token and glyph
   /// (within its word: tajwīd colours it). On a narrowed line these are in
   /// the line's own (unsqueezed) units, drawn squeezed by [squeeze]; the
-  /// last [fullBatches] of them are already in squeezed units, drawn at
+  /// last [fullBatches] of them are placed for [squeezeY] alone, drawn at
   /// their own width (āyah frames, glyphs narrowed in their own sprite).
   final List<(int sheet, Float32List xforms, Float32List rects, Int32List token, Int32List glyph)>
       batches;
   final int fullBatches;
 
-  /// The factor a narrowed line is drawn across at (1: as laid out).
-  final double squeeze;
+  /// The factors a narrowed line is drawn at, across and down (1: as laid
+  /// out; a line written smaller has both).
+  final double squeeze, squeezeY;
 
   /// The traced āyah circles (their own sprite) and the discs filling their
   /// holes, each with its token.
@@ -490,7 +491,7 @@ class AtlasGeometry {
 
   const AtlasGeometry(this.tier, this.width, this.gapExtra, this.left,
       this.right, this.batches, this.circles, this.discs,
-      {this.fullBatches = 0, this.squeeze = 1});
+      {this.fullBatches = 0, this.squeeze = 1, this.squeezeY = 1});
 }
 
 /// Lines' geometry, most recently used last: a page swiped back, a resized
@@ -519,7 +520,8 @@ AtlasGeometry _geometryOf(MushafLineSpec s, MushafAtlas atlas, int tier) {
   // A narrowed line (format 4): laid out at full width, drawn squeezed —
   // only the muṣḥaf's own line, never words re-wrapped onto a card's.
   final narrowed = atlas.squeeze[t0];
-  final sq = narrowed == null || s.rewrap || narrowed.$1 != n ? 1.0 : narrowed.$2;
+  final asSet = narrowed != null && !s.rewrap && narrowed.$1 == n;
+  final sq = asSet ? narrowed.$2 : 1.0, sqY = asSet ? narrowed.$3 : 1.0;
   final spaces = n - 1;
   final justified = s.justify &&
       natural * sq * k >= s.targetW * (atlas.justified ? 0.97 : 0.45) &&
@@ -585,12 +587,13 @@ AtlasGeometry _geometryOf(MushafLineSpec s, MushafAtlas atlas, int tier) {
       final a = glyphId[circle] & MushafAtlas.glyphMask;
       final img = circleImg ??= cc.sprite(
           (shh[a] * s.markerScale / cc.ringDiameter).round().clamp(4, 1024));
-      final dh = (img.height - 2) * scale, dw = (img.width - 2) * scale;
-      final cx = (left + gx[circle]) * sq + bl[a] * scale + sw[a] * scale / 2;
-      final cy = -gy[circle] - bt[a] * scale + shh[a] * scale / 2;
+      final cs = scale * sqY; // a line written smaller: its circles too
+      final dh = (img.height - 2) * cs, dw = (img.width - 2) * cs;
+      final cx = (left + gx[circle]) * sq + bl[a] * cs + sw[a] * cs / 2;
+      final cy = -gy[circle] * sqY - bt[a] * cs + shh[a] * cs / 2;
       final x0 = cx - dw * cc.holeCentre.dx,
           y0 = cy - dh * (cc.ringCentreY - s.markerDy);
-      circleXf.addAll([scale, 0, x0 - scale, y0 - scale]);
+      circleXf.addAll([cs, 0, x0 - cs, y0 - cs]);
       discs.add((
         Offset(x0 + dw * cc.holeCentre.dx, y0 + dh * cc.holeCentre.dy),
         dh * cc.holeDiameter / 2,
@@ -610,7 +613,7 @@ AtlasGeometry _geometryOf(MushafLineSpec s, MushafAtlas atlas, int tier) {
       xf[f * 4] = scale;
       xf[f * 4 + 1] = 0;
       // A full-width glyph: its origin where the squeezed line puts it.
-      xf[f * 4 + 2] = fw ? (left + gx[g]) * sq + bl[a] * scale : left + gx[g] + bl[a] * scale;
+      xf[f * 4 + 2] = fw ? (left + gx[g]) * sq / sqY + bl[a] * scale : left + gx[g] + bl[a] * scale;
       xf[f * 4 + 3] = -gy[g] - bt[a] * scale;
       final ax = sx[a].toDouble(), ay = sy[a].toDouble();
       rc[f * 4] = ax;
@@ -648,6 +651,7 @@ AtlasGeometry _geometryOf(MushafLineSpec s, MushafAtlas atlas, int tier) {
     discs,
     fullBatches: fullWidthBatches.length,
     squeeze: sq,
+    squeezeY: sqY,
   );
   while (_geometry.length >= _geometryCap) {
     _geometry.remove(_geometry.keys.first);
@@ -1658,11 +1662,13 @@ void paintAtlasLine(Canvas canvas, Offset o, AtlasLine l, MushafAtlas atlas,
     final paint = Paint()..filterQuality = FilterQuality.medium;
     final squeezed = geo.batches.length - geo.fullBatches;
     for (final (b, (sheet, xf, rects, _, _)) in geo.batches.indexed) {
-      // A narrowed line's glyphs squeezed across; its full-width ones not.
-      final narrow = geo.squeeze != 1 && b < squeezed;
+      // A narrowed line's glyphs squeezed across; its full-width ones only
+      // at the line's own size.
+      final across = b < squeezed ? geo.squeeze : geo.squeezeY;
+      final narrow = across != 1 || geo.squeezeY != 1;
       if (narrow) {
         canvas.save();
-        canvas.scale(geo.squeeze, 1);
+        canvas.scale(across, geo.squeezeY);
       }
       // Each sprite is a white glyph; modulate takes its colour.
       canvas.drawRawAtlas(

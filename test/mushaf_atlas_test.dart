@@ -109,6 +109,29 @@ void main() {
     }
   });
 
+  test('a line written smaller is drawn at its size, across and down, its '
+      'boxes with it; re-wrapped onto a card, its words are full size', () {
+    final atlas = MushafAtlas.of('uthmani')!;
+    var smaller = 0;
+    for (final page in [41, 156, 251, 293, 511]) {
+      final lines = MushafRepo.pageSync('uthmani', page)!;
+      for (final (i, l) in lines.indexed) {
+        final q = l.isText ? atlas.squeeze[l.firstTok] : null;
+        if (q == null) continue;
+        expect(q.$1, l.words.length, reason: 'p.$page line $i');
+        final d = buildAtlasLine(_spec('uthmani', page, i, targetW: 1e6), atlas, 0);
+        expect(d.geometry.squeeze, q.$2);
+        expect(d.geometry.squeezeY, q.$3);
+        // Never more than a little smaller, and narrowed no less than that.
+        expect(q.$3, inInclusiveRange(.85, 1.0));
+        expect(q.$2, lessThanOrEqualTo(q.$3 + 1e-3));
+        expect(d.boxes.first.$2, closeTo(d.width, .01));
+        if (q.$3 < 1) smaller++;
+      }
+    }
+    expect(smaller, greaterThan(5));
+  });
+
   test('the opening pages are set as DigitalKhatt sets them in the New Madani '
       'layout: row 4 widest, one block on both pages', () {
     final atlas = MushafAtlas.of('uthmani')!;
@@ -117,8 +140,8 @@ void main() {
         .width;
     // Each row's share of the widest, from DigitalKhatt's atlas
     // (tool/mushaf_atlas/from_dk_atlas.py; its line-width table).
-    const fatihah = [.573, .771, .962, 1.0, .951, .739, .448];
-    const baqarah = [.785, 1.002, 1.016, .977, .755, .454];
+    const fatihah = [.619, .773, .980, 1.0, .953, .751, .450];
+    const baqarah = [.787, .997, 1.020, .972, .759, .456];
     final widest = width(1, 4);
     for (var i = 0; i < 7; i++) {
       expect(width(1, i + 1) / widest, closeTo(fatihah[i], .012), reason: 'Fātiḥah ${i + 1}');
@@ -137,12 +160,12 @@ void main() {
     expect(b.words.any((w) => w.isMarker), isFalse);
     expect(b.words.length, first.words.length - 1);
     expect(b.firstTok, first.firstTok);
-    // Fātiḥah's first row without its number: .498 of the widest row.
+    // Fātiḥah's first row without its number: .565 of the widest row.
     final w = buildAtlasLine(
             _spec('uthmani', 2, 1, targetW: 1e6, line: b), atlas, 0)
         .width;
     final widest = buildAtlasLine(_spec('uthmani', 1, 4, targetW: 1e6), atlas, 0).width;
-    expect(w / widest, closeTo(.498, .02));
+    expect(w / widest, closeTo(.565, .02));
     expect(MushafRepo.openingBasmala('uthmani', 3), isNull);
     expect(MushafRepo.openingBasmala('indopak', 2), isNull);
   });

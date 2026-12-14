@@ -101,6 +101,40 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  testWidgets('a swipe moves an image of each page, drawn once; at rest the '
+      'page is live again', (tester) async {
+    _phone(tester);
+    final (s, p) = await _boot();
+    await tester.pumpWidget(_app(s, p, const MushafPageScreen(startPage: 50)));
+    await _settleAsync(tester);
+    SnapshotController moving() =>
+        tester.widget<SnapshotWidget>(find.byType(SnapshotWidget).first).controller;
+    expect(moving().allowSnapshotting, isFalse);
+    final g = await tester.startGesture(tester.getCenter(find.byType(PageView)));
+    for (var i = 0; i < 3; i++) {
+      await g.moveBy(const Offset(30, 0));
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    expect(moving().allowSnapshotting, isTrue);
+    final drawn = RenderMushafLine.debugPaints;
+    for (var i = 0; i < 8; i++) {
+      await g.moveBy(const Offset(20, 0));
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    expect(RenderMushafLine.debugPaints, drawn, reason: 'redrawn mid-swipe');
+    // A line that changes meanwhile (a word lit, a mark) shows at rest.
+    final line = tester
+        .renderObjectList<RenderMushafLine>(find.byType(MushafLineView))
+        .firstWhere((r) => r.spec.page == 51);
+    line.markNeedsPaint();
+    await g.up();
+    await tester.pumpAndSettle();
+    expect(moving().allowSnapshotting, isFalse);
+    expect(RenderMushafLine.debugPaints, greaterThan(drawn), reason: 'drawn live');
+    expect(line.debugNeedsPaint, isFalse);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('without the atlas: no line is ever shaped twice', (
     tester,
   ) async {

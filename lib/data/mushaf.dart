@@ -704,7 +704,7 @@ abstract final class MushafGeometry {
     // DigitalKhatt New Madina in the New Madani's own layout
     // (tool/mushaf_atlas/from_dk_atlas.py): lines narrowed to the print's
     // measure.
-    'uthmani': 15.6,
+    'uthmani': 16.1,
     'indopak': 17.1,
     kOldMadani: 16.875,
     kNewMadaniPrint: 16.595,
