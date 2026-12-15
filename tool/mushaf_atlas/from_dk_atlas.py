@@ -57,7 +57,7 @@ from fontTools.ttLib import TTFont
 from PIL import Image
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from gen_atlas import char_rules, reader_word_ranges  # noqa: E402
+from tajwid_letters import align as line_up, glyph_rules, letter_rules, reader_word_ranges  # noqa: E402
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
 OUT = os.path.join(ROOT, 'assets', 'quran', 'atlas')
@@ -323,9 +323,10 @@ def main():
         hb_font = hb.Font(hb.Face(hb.Blob.from_file_path(ff.name)))
 
     def base(name):
-        # A stretched or contextual variant's name, without its parameters.
-        return '.'.join(p for p in (name or '').split('.')
-                        if not any(c.isdigit() for c in p) and p not in ('expa', 'shrk'))
+        # The letter's or sign's name, whatever its form: the layout picks
+        # other forms than the font by itself (kaf.init.ii, heh.init).
+        name = name or ''
+        return name if name.startswith('waqf.') else name.split('.')[0]
 
     def letters_of(t):
         """Each glyph of token t (as written) → its character index, or None."""
@@ -344,6 +345,13 @@ def main():
         for a, b, size in sm.get_matching_blocks():
             for k in range(size):
                 out[a + k] = shaped[b + k][2]
+        # Marks in another order than the font's: the same sign, left over.
+        left = [j for j in range(len(shaped)) if shaped[j][2] not in out]
+        for k in range(len(out)):
+            j = next((j for j in left if base(shaped[j][1]) == base(ours[k][1])), None)
+            if out[k] is None and j is not None:
+                out[k] = shaped[j][2]
+                left.remove(j)
         # A glyph the layout added (a kashīda), or left unmatched: its
         # neighbour's letter.
         for k in range(len(out)):
@@ -360,34 +368,26 @@ def main():
         rules = load(f'assets/quran/t/{si_}.json')
         for ai in range(m['ayahs']):
             ayah, spans = reader[ai], rules[ai]
-            rule_at = [None] * len(ayah)
-            for a, b, r in spans['s']:
-                for c in range(a, min(b, len(ayah))):
-                    rule_at[c] = r
-            wr = reader_word_ranges(ayah)
-            dominant = spans.get('w') or []
+            lr = letter_rules(ayah, spans['s'])
             toks = [t for t in range(ayah_first[g], ayah_first[g + 1])
                     if not tok[t].startswith('\u06dd')]
-            for k, t in enumerate(toks):
-                n = len(tok_shape[t])
-                per = None
-                if k < len(wr) and len(wr) == len(toks):
-                    a, b = wr[k]
-                    per = char_rules(ayah[a:b], tok[t], rule_at[a:b])
-                if per is not None:
-                    chars = letters_of(t)
-                    pairs = [(gi, per[c]) for gi, c in enumerate(chars)
-                             if c is not None and c < len(per) and per[c] is not None]
-                    stats['letter'] += 1
-                elif k < len(dominant) and dominant[k] >= 0:
-                    pairs = [(gi, dominant[k]) for gi in range(n)]
-                    stats['word'] += 1
-                else:
-                    pairs = []
-                    stats['none'] += 1
-                tj[t] = [(gi, r) for gi, r in pairs if gi < 256 and r < 255]
+            wr = reader_word_ranges(ayah)
+            if len(wr) == len(toks):
+                per_tok = [line_up(ayah[a:b], lr[a:b], tok[t]) for (a, b), t in zip(wr, toks)]
+            else:
+                # The words are divided otherwise: the whole āyah lined up.
+                whole = line_up(ayah, lr, ''.join(tok[t] for t in toks))
+                per_tok, at = [], 0
+                for t in toks:
+                    per_tok.append(whole and whole[at:at + len(tok[t])])
+                    at += len(tok[t])
+            for t, per in zip(toks, per_tok):
+                # (No letter's rule, never a whole word's, when they can't be.)
+                stats['letter' if per else 'none'] += 1
+                chars = letters_of(t)
+                tj[t] = glyph_rules(chars, per) if per else []
             g += 1
-    print(f'tajwīd: {stats["letter"]} words letter by letter, {stats["word"]} by word, '
+    print(f'tajwīd: {stats["letter"]} words letter by letter, '
           f'{stats["none"]} unmapped')
 
     variants, tok_word = {}, []

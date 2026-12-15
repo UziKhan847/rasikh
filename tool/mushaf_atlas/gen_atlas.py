@@ -48,6 +48,9 @@ import numpy as np
 import uharfbuzz as hb
 from PIL import Image
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from tajwid_letters import align as line_up, glyph_rules, letter_rules, reader_word_ranges  # noqa: E402
+
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
 OUT = os.path.join(ROOT, 'assets', 'quran', 'atlas')
 CHECK_OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'out')
@@ -469,67 +472,6 @@ def pack(order, bitmaps):
     return place, sheets
 
 
-def reader_word_ranges(ayah):
-    """QuranRepo.wordRanges: words of the reader's āyah, annotation-only
-    tokens merged into their neighbour."""
-    raw, p = [], 0
-    for t in ayah.split(' '):
-        if t:
-            raw.append((p, p + len(t)))
-        p += len(t) + 1
-    ranges, pending = [], None
-    for a, b in raw:
-        if all(is_annotation(c) for c in ayah[a:b]):
-            if ranges:
-                ranges[-1] = (ranges[-1][0], b)
-            else:
-                pending = (a, b)
-        elif pending is not None:
-            ranges.append((pending[0], b))
-            pending = None
-        else:
-            ranges.append((a, b))
-    return ranges
-
-
-def is_annotation(c):
-    o = ord(c)
-    return (0x0610 <= o <= 0x061A or 0x064B <= o <= 0x065F or o == 0x0670
-            or 0x06D6 <= o <= 0x06ED or 0x08D3 <= o <= 0x08FF
-            or 0x200D <= o <= 0x200F)
-
-
-def clusters(word):
-    """Base letter + its marks, as index lists."""
-    out = []
-    for i, c in enumerate(word):
-        if out and (unicodedata.category(c) in ('Mn', 'Me') or is_annotation(c)):
-            out[-1].append(i)
-        else:
-            out.append([i])
-    return out
-
-
-def char_rules(reader_word, token, rule_of):
-    """Rule per character of the muṣḥaf token (None = plain), mapped from
-    the reader word's per-character rules; None if they can't be aligned."""
-    if len(reader_word) == len(token):
-        return list(rule_of)
-    rc, tc = clusters(reader_word), clusters(token)
-    if len(rc) != len(tc):
-        return None
-    out = [None] * len(token)
-    for r, t in zip(rc, tc):
-        if len(r) == len(t):
-            for a, b in zip(r, t):
-                out[b] = rule_of[a]
-        else:
-            base = rule_of[r[0]]
-            for b in t:
-                out[b] = base
-    return out
-
-
 def justified_lines(cfg, tok, ayah_first, layout, shaper, upem):
     """Each token as the justification set it: its glyphs (char indices
     back in our text — the engine's text has U+034F added around hamzas and
@@ -708,35 +650,27 @@ def build(script, cfg):
         rules = load(f"assets/quran/{cfg['tajwid']}/{s}.json")
         for ai in range(m['ayahs']):
             ayah, spans = reader[ai], rules[ai]
-            rule_at = [None] * len(ayah)
-            for a, b, r in spans['s']:
-                for c in range(a, min(b, len(ayah))):
-                    rule_at[c] = r
-            wr = reader_word_ranges(ayah)
-            dominant = spans.get('w') or []
+            lr = letter_rules(ayah, spans['s'], indopak=script == 'indopak')
             toks = [t for t in range(ayah_first[g], ayah_first[g + 1])
-                    if not tok[t].startswith('۝')]
-            for k, t in enumerate(toks):
-                glyphs = tok_glyphs[t]
-                if k < len(wr) and len(wr) == len(toks):
-                    a, b = wr[k]
-                    per = char_rules(ayah[a:b], tok[t], rule_at[a:b])
-                else:
-                    per = None
-                if per is not None:
-                    pairs = [(gi, per[gl[3]]) for gi, gl in enumerate(glyphs)
-                             if gl[3] < len(per) and per[gl[3]] is not None]
-                    stats['letter'] += 1
-                elif k < len(dominant) and dominant[k] >= 0:
-                    pairs = [(gi, dominant[k]) for gi in range(len(glyphs))]
-                    stats['word'] += 1
-                else:
-                    pairs = []
-                    stats['none'] += 1
-                tj[t] = [(gi, r) for gi, r in pairs if gi < 256 and r < 255]
+                    if not tok[t].startswith('\u06dd')]
+            wr = reader_word_ranges(ayah)
+            if len(wr) == len(toks):
+                per_tok = [line_up(ayah[a:b], lr[a:b], tok[t]) for (a, b), t in zip(wr, toks)]
+            else:
+                # The words are divided otherwise: the whole āyah lined up.
+                whole = line_up(ayah, lr, ''.join(tok[t] for t in toks))
+                per_tok, at = [], 0
+                for t in toks:
+                    per_tok.append(whole and whole[at:at + len(tok[t])])
+                    at += len(tok[t])
+            for t, per in zip(toks, per_tok):
+                # (No letter's rule, never a whole word's, when they can't be.)
+                stats['letter' if per else 'none'] += 1
+                chars = [gl[3] for gl in tok_glyphs[t]]
+                tj[t] = glyph_rules(chars, per) if per else []
             g += 1
     print(f'  tajwīd: {stats["letter"]} words letter by letter, '
-          f'{stats["word"]} by word, {stats["none"]} unmapped')
+          f'{stats["none"]} unmapped')
 
     # ── sheets per tier ── (old sheets go first: a tier that now fits on
     # fewer sheets must not leave its last ones behind in the assets)
