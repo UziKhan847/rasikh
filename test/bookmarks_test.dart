@@ -1,6 +1,9 @@
 import 'dart:convert';
+import 'dart:io';
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -219,6 +222,46 @@ void main() {
   }
 
   const chip = ValueKey('profile-chip');
+
+  for (final (name, size, top) in [
+    ('immersive', const Size(412, 892), 48.0),
+    ('immersive, narrow', const Size(360, 740), 40.0),
+    ('landscape', const Size(845, 411), 0.0),
+    ('landscape, small', const Size(640, 360), 0.0),
+  ]) {
+    testWidgets('a generated page, $name: the tajwīd and arrows toggles by the account',
+        (tester) async {
+      final (s, _, _, m) = await pump(tester, size: size, top: top);
+      final dir = Platform.environment['SHOTS'];
+      const tajwid = ValueKey('tajwid-chip'), wasl = ValueKey('wasl-chip');
+      final others = [
+        chip,
+        tajwid,
+        wasl,
+        if (top > 0) const ValueKey('page-bookmark-50') else const ValueKey('bookmarks-chip'),
+      ].map((k) => tester.getRect(find.byKey(k).first)).toList();
+      for (var i = 1; i < others.length; i++) {
+        expect(others[i].overlaps(others[i - 1]), isFalse);
+      }
+      final was = s.mushafTajwid;
+      await tester.tap(find.byKey(tajwid));
+      await tester.pump();
+      expect(s.mushafTajwid, !was);
+      await tester.tap(find.byKey(wasl));
+      await settle(tester);
+      expect(s.waslArrows, isTrue);
+      if (dir != null) {
+        await tester.runAsync(() async {
+          final layer = tester.binding.renderViews.first.debugLayer! as OffsetLayer;
+          final img = await layer.toImage(Offset.zero & size, pixelRatio: 1.5);
+          final data = await img.toByteData(format: ui.ImageByteFormat.png);
+          File('$dir/page-$name.png').writeAsBytesSync(data!.buffer.asUint8List());
+        });
+      }
+      await tester.pump(const Duration(seconds: 5));
+      await m.flush();
+    });
+  }
 
   testWidgets('the line above the page: sūrah, its profile toggle, the bookmark, the page '
       'number in the middle', (tester) async {

@@ -216,13 +216,17 @@ extension _HifzChrome on _MushafPageScreenState {
               // the line stays as it is. The page's bookmark just left of where
               // its number is, below.
               if (switchInBand) ...[
-                if (_profileChip(paper) case final chip?)
-                  Positioned(
-                    top: 0,
-                    height: pad.top,
-                    left: pad.left + 12,
-                    child: Center(child: chip),
+                Positioned(
+                  top: 0,
+                  height: pad.top,
+                  left: pad.left + 12,
+                  child: Center(
+                    child: Row(mainAxisSize: MainAxisSize.min, spacing: 6, children: [
+                      ?_profileChip(paper),
+                      ..._textChips(paper, s),
+                    ]),
                   ),
+                ),
                 Positioned(
                   top: 0,
                   height: pad.top,
@@ -266,6 +270,10 @@ extension _HifzChrome on _MushafPageScreenState {
                             if (_tajwidInBand) ...[
                               const SizedBox(height: 8),
                               _printChip(paper, s),
+                            ],
+                            for (final t in _textChips(paper, s)) ...[
+                              const SizedBox(height: 8),
+                              t,
                             ],
                             // The bookmarks, a tap away.
                             const SizedBox(height: 8),
@@ -663,7 +671,8 @@ extension _HifzChrome on _MushafPageScreenState {
 
   /// A small toggle in the line above the page, like the view switch beside it.
   Widget _headerChip(MushafPaper paper, IconData icon, String tip,
-      void Function(BuildContext anchor) onTap, {bool on = false, Key? key}) {
+      void Function(BuildContext anchor) onTap,
+      {bool on = false, Key? key, Widget Function(Color ink)? drawn}) {
     final ornament = paper.frameInk ?? Color.lerp(paper.frame, paper.ink, .25)!;
     return HeaderChip(
       key: key,
@@ -674,6 +683,7 @@ extension _HifzChrome on _MushafPageScreenState {
       track: paper.frame.withValues(alpha: .12),
       onTrack: paper.frame.withValues(alpha: .4),
       ink: ornament,
+      drawn: drawn,
     );
   }
 
@@ -737,7 +747,7 @@ extension _HifzChrome on _MushafPageScreenState {
         key: const ValueKey('margins-chip'),
       );
 
-  /// Madani 1405's tajwīd colours, on or off.
+  /// The tajwīd colours, on or off.
   Widget _tajwidChip(MushafPaper paper, AppSettings s) => _headerChip(
         paper,
         AppIcons.tajweed,
@@ -746,6 +756,24 @@ extension _HifzChrome on _MushafPageScreenState {
         on: s.mushafTajwid,
         key: const ValueKey('tajwid-chip'),
       );
+
+  /// A generated page's toggles, beside the account as in the Reader: the
+  /// tajwīd colours and the connection arrows (a print has its own,
+  /// [_printChip]).
+  List<Widget> _textChips(MushafPaper paper, AppSettings s) => [
+        if (!isOriginalScript(_script)) ...[
+          _tajwidChip(paper, s),
+          _headerChip(
+            paper,
+            AppIcons.link,
+            context.l10n.waslArrows,
+            (_) => s.update(() => s.waslArrows = !s.waslArrows),
+            on: s.waslArrows,
+            key: const ValueKey('wasl-chip'),
+            drawn: (c) => CustomPaint(size: const Size.square(13), painter: WaslIconPainter(c)),
+          ),
+        ],
+      ];
 
   /// Who's reading, a click from anyone else (none without profiles).
   Widget? _profileChip(MushafPaper paper) {

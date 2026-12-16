@@ -82,6 +82,7 @@ import '../core/display_rotation.dart';
 import 'shell/sections.dart' show openSection;
 import 'shell/app_shell.dart';
 import '../ui/overlay_screen.dart';
+import '../ui/wasl_arrow.dart';
 import '../core/voice_search.dart';
 
 import 'follow/follow_ui.dart';
