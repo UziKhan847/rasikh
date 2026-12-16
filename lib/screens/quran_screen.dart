@@ -1347,6 +1347,10 @@ class _SurahReaderScreenState extends State<SurahReaderScreen>
           // As the page's line: who's reading, and the switch (up in the
           // band, immersive).
           if (!_inBand(s)) ...[
+            if (!desktop && _togglesUp(s)) ...[
+              ..._toggleChips(context, s),
+              const SizedBox(width: 6),
+            ],
             ?_profileChip(context),
             const SizedBox(width: 6),
             _denseSwitch(context),
@@ -1427,6 +1431,44 @@ class _SurahReaderScreenState extends State<SurahReaderScreen>
         MediaQuery.paddingOf(context).top >= 34;
   }
 
+  /// On a phone the colours' and the arrows' toggles are beside the account
+  /// where there's room: in the band, or with the phone on its side. Else
+  /// they're in the Aa row.
+  bool _togglesUp(AppSettings s) =>
+      _hosted && (_inBand(s) || MediaQuery.sizeOf(context).width >= 600);
+
+  List<Widget> _toggleChips(BuildContext context, AppSettings s) {
+    final p = pal(context);
+    final onTrack = p.acc.withValues(alpha: .3);
+    return [
+      HeaderChip(
+        key: const ValueKey('tajwid-chip'),
+        icon: AppIcons.tajweed,
+        tooltip: context.l10n.tajwidColors,
+        on: s.tajwidColors,
+        onTap: (_) => _toggleTajwid(),
+        track: p.track,
+        onTrack: onTrack,
+        ink: p.ink,
+      ),
+      // (The word grid has no arrows.)
+      if (!s.wordByWord || s.readerLayout == 'mushaf') ...[
+        const SizedBox(width: 6),
+        HeaderChip(
+          key: const ValueKey('wasl-chip'),
+          icon: AppIcons.link,
+          drawn: (c) => CustomPaint(size: const Size.square(13), painter: WaslIconPainter(c)),
+          tooltip: context.l10n.waslArrows,
+          on: s.waslArrows,
+          onTap: (_) => s.update(() => s.waslArrows = !s.waslArrows),
+          track: p.track,
+          onTrack: onTrack,
+          ink: p.ink,
+        ),
+      ],
+    ];
+  }
+
   /// The page line's own switch, small, in the Reader's colours.
   Widget _denseSwitch(BuildContext context) {
     final p = pal(context);
@@ -1467,7 +1509,8 @@ class _SurahReaderScreenState extends State<SurahReaderScreen>
         right: pad.right + 12,
         height: pad.top,
         child: Row(children: [
-          ?_profileChip(context),
+          if (_profileChip(context) case final chip?) ...[chip, const SizedBox(width: 6)],
+          ..._toggleChips(context, s),
           const Spacer(),
           _denseSwitch(context),
         ]),
@@ -1962,16 +2005,17 @@ class _SurahReaderScreenState extends State<SurahReaderScreen>
           _sizeStepper(context, s, px, 44),
           if (grid) _gapStepper(context, s, 44),
           if (narrow || widget.link != null) ...[
-            QIconButton(
-                size: 44,
-                icon: AppIcons.tajweed,
-                tooltip: context.l10n.tajwidColors,
-                active: s.tajwidColors,
-                onTap: _toggleTajwid),
+            if (!_togglesUp(s))
+              QIconButton(
+                  size: 44,
+                  icon: AppIcons.tajweed,
+                  tooltip: context.l10n.tajwidColors,
+                  active: s.tajwidColors,
+                  onTap: _toggleTajwid),
             if (_penInHeader)
               _penButton(context, size: 44),
           ],
-          if (!grid) _waslButton(context, s, size: 44),
+          if (!grid && !_togglesUp(s)) _waslButton(context, s, size: 44),
           // In the Reader, the ⋯ starts a download; here it shows it going.
           if (widget.link == null || downloading) _downloadButton(context, size: 44),
           if (widget.link != null) _hideButton(context, s, size: 44),
@@ -3947,24 +3991,48 @@ class _GoToAyahDialogState extends State<_GoToAyahDialog> {
   }
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
+  Widget build(BuildContext context) {
+    final field = TextField(
+      key: const ValueKey('goto-ayah-field'),
+      controller: _ctl,
+      autofocus: true,
+      keyboardType: TextInputType.datetime,
+      textInputAction: TextInputAction.go,
+      decoration: InputDecoration(
+        hintText: context.l10n.goToAyahHint(widget.surah.ayahs),
+        errorText: _error,
+      ),
+      onSubmitted: (_) => _go(),
+    );
+    final cancel =
+        TextButton(onPressed: () => Navigator.pop(context), child: Text(context.l10n.cancel));
+    final go = FilledButton(
+        key: const ValueKey('goto-ayah-go'), onPressed: _go, child: Text(context.l10n.goToAyahGo));
+    // A phone on its side: the keyboard leaves a strip, so it's all one row.
+    if (MediaQuery.sizeOf(context).height < 480) {
+      return AlertDialog(
+        scrollable: true,
+        insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+        titlePadding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
+        contentPadding: const EdgeInsets.fromLTRB(20, 12, 20, 16),
         title: Text(context.l10n.goToAyah),
-        content: TextField(
-          key: const ValueKey('goto-ayah-field'),
-          controller: _ctl,
-          autofocus: true,
-          keyboardType: TextInputType.datetime,
-          textInputAction: TextInputAction.go,
-          decoration: InputDecoration(
-            hintText: context.l10n.goToAyahHint(widget.surah.ayahs),
-            errorText: _error,
-          ),
-          onSubmitted: (_) => _go(),
+        content: SizedBox(
+          width: 460,
+          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Expanded(child: field),
+            const SizedBox(width: 8),
+            cancel,
+            const SizedBox(width: 4),
+            go,
+          ]),
         ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(context), child: Text(context.l10n.cancel)),
-          FilledButton(
-              key: const ValueKey('goto-ayah-go'), onPressed: _go, child: Text(context.l10n.goToAyahGo)),
-        ],
       );
+    }
+    return AlertDialog(
+      scrollable: true,
+      title: Text(context.l10n.goToAyah),
+      content: field,
+      actions: [cancel, go],
+    );
+  }
 }

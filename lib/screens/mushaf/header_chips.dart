@@ -9,6 +9,9 @@ class HeaderChip extends StatelessWidget {
   final void Function(BuildContext anchor) onTap;
   final bool on;
   final Color track, onTrack, ink;
+
+  /// Drawn for [icon], in the colour it's given.
+  final Widget Function(Color ink)? drawn;
   const HeaderChip({
     super.key,
     required this.icon,
@@ -18,6 +21,7 @@ class HeaderChip extends StatelessWidget {
     required this.track,
     required this.onTrack,
     required this.ink,
+    this.drawn,
   });
 
   @override
@@ -34,7 +38,8 @@ class HeaderChip extends StatelessWidget {
                 onTap: () => onTap(anchor),
                 child: Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-                  child: Icon(icon, size: 13, color: on ? ink : ink.withValues(alpha: .65)),
+                  child: drawn?.call(on ? ink : ink.withValues(alpha: .65)) ??
+                      Icon(icon, size: 13, color: on ? ink : ink.withValues(alpha: .65)),
                 ),
               ),
             ),
