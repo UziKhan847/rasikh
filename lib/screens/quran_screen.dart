@@ -6,6 +6,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
 import '../ui/tajwid_colors.dart';
+import '../ui/wasl_arrow.dart';
 import '../core/audio.dart';
 import '../core/follow/follow_session.dart';
 import '../core/marks/qc_words.dart' show qcWordOf;
@@ -1376,6 +1377,7 @@ class _SurahReaderScreenState extends State<SurahReaderScreen>
               active: s.tajwidColors,
               onTap: _toggleTajwid),
           gap,
+          if (!grid) ...[_waslButton(context, s), gap],
           _downloadButton(context),
           if (_penInHeader) ...[
             gap,
@@ -1890,6 +1892,26 @@ class _SurahReaderScreenState extends State<SurahReaderScreen>
       active: _marking.active,
       onTap: _toggleMarking);
 
+  /// The connection arrows, on and off (the word grid has none).
+  Widget _waslButton(BuildContext context, AppSettings s, {double size = 40}) {
+    final p = pal(context);
+    return Stack(alignment: Alignment.center, children: [
+      QIconButton(
+          key: const ValueKey('wasl-button'),
+          size: size,
+          icon: AppIcons.link, // (drawn over: two letters and their arrow)
+          iconSize: 0,
+          tooltip: context.l10n.waslArrows,
+          active: s.waslArrows,
+          onTap: () => s.update(() => s.waslArrows = !s.waslArrows)),
+      IgnorePointer(
+        child: CustomPaint(
+            size: const Size.square(22),
+            painter: WaslIconPainter(s.waslArrows ? Colors.white : p.ink2)),
+      ),
+    ]);
+  }
+
   Widget _sizeStepper(BuildContext context, AppSettings s, double px, double h) =>
       QStepper(
         height: h,
@@ -1949,6 +1971,7 @@ class _SurahReaderScreenState extends State<SurahReaderScreen>
             if (_penInHeader)
               _penButton(context, size: 44),
           ],
+          if (!grid) _waslButton(context, s, size: 44),
           // In the Reader, the ⋯ starts a download; here it shows it going.
           if (widget.link == null || downloading) _downloadButton(context, size: 44),
           if (widget.link != null) _hideButton(context, s, size: 44),

@@ -35,7 +35,10 @@ Categories=Education;
 StartupWMClass=com.uzikhan.rasikh
 DESK
 
-ARCH=x86_64 appimagetool --no-appstream "$APPDIR" "$OUT"
+# Built beside the old one, then put in its place: that one may be running,
+# and a running file can't be written over.
+ARCH=x86_64 appimagetool --no-appstream "$APPDIR" "$OUT.new"
+mv -f "$OUT.new" "$OUT"
 echo "Built $OUT"
 
 # A folder given: the AppImage is copied there too (e.g. the synced one).

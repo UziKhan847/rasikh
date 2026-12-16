@@ -131,6 +131,7 @@ void main() {
     expect(s.waslArrows, isFalse);
     s
       ..onboarded = true
+      ..desktopMode = 'on'
       ..waslArrows = true;
     final m = MarksStore(persistence: MemoryMarksPersistence(), saveDelay: Duration.zero);
     await m.load();
@@ -163,7 +164,9 @@ void main() {
         .fold(0, (n, r) => n + r.debugArcs.length);
     // قُلۡ هُوَ ٱللَّهُ أَحَدٌ · ٱللَّهُ ٱلصَّمَدُ
     expect(arcs(), 2);
-    s.update(() => s.waslArrows = false);
+    // Its button, beside the tajwīd colours'.
+    await tester.tap(find.byKey(const ValueKey('wasl-button')));
+    expect(s.waslArrows, isFalse);
     await settle();
     expect(arcs(), 0);
     await tester.pumpWidget(const SizedBox());

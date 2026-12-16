@@ -1,5 +1,6 @@
 import 'dart:math' as math;
-import 'dart:ui';
+
+import 'package:flutter/rendering.dart';
 
 /// A connection arrow under the words, right to left: from the last letter
 /// read to the next one read past a hamzat al-waṣl. Where the line breaks
@@ -54,4 +55,35 @@ void paintWaslArc(Canvas canvas, Offset o, WaslArc a, Color color, double fs) {
     }
   }
   canvas.drawPath(p.shift(o), paint);
+}
+
+/// The arrows' button: a letter, one passed over, and the next, with the
+/// arrow under them.
+class WaslIconPainter extends CustomPainter {
+  final Color color;
+  const WaslIconPainter(this.color);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final u = size.width / 22;
+    void letter(double x, double alpha) => canvas.drawLine(
+        Offset(x * u, 1.5 * u),
+        Offset(x * u, 11 * u),
+        Paint()
+          ..strokeWidth = 2 * u
+          ..strokeCap = StrokeCap.round
+          ..color = color.withValues(alpha: alpha));
+    letter(18, 1);
+    letter(11, .4);
+    letter(4, 1);
+    paintWaslArc(
+        canvas,
+        Offset.zero,
+        WaslArc(Offset(18 * u, 14 * u), Offset(4 * u, 14 * u), low: 20.5 * u),
+        color,
+        25 * u);
+  }
+
+  @override
+  bool shouldRepaint(WaslIconPainter old) => old.color != color;
 }
