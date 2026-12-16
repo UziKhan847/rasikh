@@ -50,6 +50,7 @@ import '../data/page_details.dart';
 import '../data/mushaf.dart';
 import '../data/original/mushaf_packs.dart';
 import '../data/quran.dart';
+import '../data/wasl.dart' show WaslLook;
 import '../ui/app_icons.dart';
 import '../ui/kit.dart';
 import '../ui/mark_style.dart';
@@ -3010,6 +3011,7 @@ class _MushafPageScreenState extends State<MushafPageScreen>
     final focusAlso = onPage ? [for (final w in _focusAlso) w.key] : const <int>[];
     final hideFrom = _memo?.hideFromOn(page) ?? -1;
     final tajwid = s.mushafTajwid ? tajwidColorsForDark(paper.dark) : null;
+    final wasl = s.waslArrows && canShowWasl(_script) ? waslLook(paper.acc, dark: paper.dark) : null;
     // The spine's shade: the desktop's own spread; the Hifẓ home's pages lie
     // flat, a line between them.
     final shade = !widget.home && s.useGradients;
@@ -3027,6 +3029,7 @@ class _MushafPageScreenState extends State<MushafPageScreen>
       mine && hlReciting,
       markPal,
       tajwid,
+      wasl,
       compact,
       focus,
       focusTo,
@@ -3066,6 +3069,7 @@ class _MushafPageScreenState extends State<MushafPageScreen>
       shade: shade,
       handlers: _handlers,
       tajwid: tajwid,
+      wasl: wasl,
       compact: compact,
       focus: focus,
       focusTo: focusTo,
@@ -4905,6 +4909,15 @@ class _MushafSettingsSheet extends StatelessWidget {
                     : (v) => s.update(() => s.mushafTajwid = v),
               ),
             ),
+            if (canShowWasl(script))
+              QRow(
+                title: context.l10n.waslArrows,
+                subtitle: context.l10n.waslArrowsSub,
+                control: QSwitch(
+                  value: s.waslArrows,
+                  onChanged: (v) => s.update(() => s.waslArrows = v),
+                ),
+              ),
             // A print whose pages are whole (Indo-Pak): with their border
             // and margins, or the text alone, filling the room.
             if (hasPrintMargins(script))
@@ -5115,6 +5128,7 @@ class MushafPagePreview extends StatelessWidget {
               handlers: MushafTapHandlers(),
               tajwid:
                   s.mushafTajwid ? tajwidColorsForDark(paper.dark) : null,
+              wasl: s.waslArrows ? waslLook(paper.acc, dark: paper.dark) : null,
             ),
           ),
         ),
@@ -5215,6 +5229,9 @@ class _MushafPageView extends StatelessWidget {
   /// Tajwīd rule colours, when the page shows tajwīd.
   final List<Color>? tajwid;
 
+  /// The connection arrows, when the page shows them.
+  final WaslLook? wasl;
+
   /// The phone's two-page spread: thinner padding, page number in the head.
   final bool compact;
 
@@ -5267,6 +5284,7 @@ class _MushafPageView extends StatelessWidget {
     this.markPal,
     required this.handlers,
     this.tajwid,
+    this.wasl,
     this.compact = false,
     this.focus = -1,
     this.focusTo = -1,
@@ -6027,6 +6045,7 @@ class _MushafPageView extends StatelessWidget {
         marks: inert ? const {} : marks?.visuals ?? const {},
         markPal: markPal,
         tajwid: tajwid,
+        wasl: wasl,
         focus: inert ? -1 : focus,
         focusTo: inert ? -1 : focusTo,
         focusAlso: inert ? const [] : focusAlso,
@@ -6133,6 +6152,7 @@ Widget mushafPageForPrint({
   OriginalAtlas? original,
   bool classicCircle = false,
   bool tajwid = false,
+  bool wasl = false,
   bool margins = false,
 }) => _MushafPageView(
   page: page,
@@ -6152,4 +6172,5 @@ Widget mushafPageForPrint({
   classicCircle: classicCircle,
   margins: margins,
   tajwid: tajwid ? tajwidColorsForDark(paper.dark) : null,
+  wasl: wasl ? waslLook(paper.acc, dark: paper.dark) : null,
 );

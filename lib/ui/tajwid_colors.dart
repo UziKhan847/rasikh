@@ -1,9 +1,16 @@
 import 'package:flutter/painting.dart';
 
+import '../data/wasl.dart' show WaslLook;
+
 /// Tajwīd rule colours, by rule index (see `QuranRepo.tajwid`): the
 /// redesign's light set, or its night set on dark backgrounds. Shared by the
 /// reader and the muṣḥaf.
 List<Color> tajwidColorsForDark(bool dark) => dark ? _tjNight : _tjLight;
+
+/// The connection arrows in [accent]; the letters they pass over as tajwīd
+/// colours a silent letter.
+WaslLook waslLook(Color accent, {required bool dark}) =>
+    (arrow: accent, silent: tajwidColorsForDark(dark)[13]);
 
 const _tjLight = <Color>[
   Color(0xFF1E8A86), // 0 ghunnah

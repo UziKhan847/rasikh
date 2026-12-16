@@ -422,6 +422,7 @@ Future<List<PrintSheet>> preparePages(
         original: original,
         classicCircle: settings.oldMadaniCircle == 'classic',
         tajwid: settings.mushafTajwid && canShowTajwid(e.script),
+        wasl: settings.waslArrows && canShowWasl(e.script),
         margins: settings.mushafMargins,
       ), settings),
       size,

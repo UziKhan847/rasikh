@@ -16,6 +16,8 @@ Setup and run (from the repo root):
     tool/mushaf_atlas/.venv/bin/pip install -r tool/mushaf_atlas/requirements.txt
     tool/mushaf_atlas/.venv/bin/python tool/mushaf_atlas/gen_atlas.py
 
+Then run gen_wasl.py (the connection arrows are made for one atlas).
+
 It stops with an error if any line's width disagrees with the widths Flutter
 measured (assets/quran/mushaf_line_em_{script}.json) — the proof that the
 offline shaping matches what the app would have drawn.

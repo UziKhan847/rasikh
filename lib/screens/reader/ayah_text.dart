@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
@@ -8,6 +10,17 @@ import '../../core/marks/marks_model.dart';
 import '../../core/tap_longpress.dart';
 import '../../ui/fluency_style.dart';
 import '../../ui/mark_style.dart';
+import '../../ui/wasl_arrow.dart';
+
+/// The connection arrows over an āyah's text: each from the letter at [0, 1)
+/// of its word to that at [2, 3) of the next, characters of the words.
+class AyahWasl {
+  /// (word, letter start, its signs' end, the next word's letter, its end)
+  final List<(int, int, int, int, int)> joins;
+  final Color color;
+  final double fontSize;
+  const AyahWasl(this.joins, this.color, this.fontSize);
+}
 
 /// An āyah's words as ONE paragraph, shaped once: the word being recited
 /// and the words' marks are painted around the text (rectangles and pattern
@@ -38,6 +51,9 @@ class AyahText extends SingleChildRenderObjectWidget {
   final List<FluencyVisual?> fluency;
   final Color fluencyColor;
 
+  /// The connection arrows, when they're on; [textKey] changes with them.
+  final AyahWasl? wasl;
+
   final void Function(int word) onTap;
   final void Function(int word) onLongPress;
 
@@ -54,6 +70,7 @@ class AyahText extends SingleChildRenderObjectWidget {
     required this.markPal,
     this.fluency = const [],
     this.fluencyColor = const Color(0xFFC27C12),
+    this.wasl,
     required this.onTap,
     required this.onLongPress,
     this.onMouse,
@@ -133,6 +150,7 @@ class RenderAyahText extends RenderBox
         !_sameMarks(w.marks, old.marks) ||
         !_sameMarks(w.fluency, old.fluency) ||
         w.fluencyColor != old.fluencyColor ||
+        w.wasl?.color != old.wasl?.color ||
         w.markPal != old.markPal) {
       markNeedsPaint();
     }
@@ -175,6 +193,61 @@ class RenderAyahText extends RenderBox
             box.toRect(),
         ],
     ];
+    _arcs = _w.wasl == null ? const [] : _waslArcs(_w.wasl!);
+  }
+
+  List<WaslArc> _arcs = const [];
+
+  /// The connection arrows, as drawn (tests).
+  @visibleForTesting
+  List<WaslArc> get debugArcs => _arcs;
+
+  // How far letters and their signs reach below the line, in em: running
+  // text tells only its letters' widths.
+  static const _tails = 'جحخعغىيیصضسشنقلم', _always = 'رزوؤ';
+  static const _below = '\u0650\u064d\u0656\u08f2\u06ed\u0655';
+
+  /// Word [w]'s characters [a, b): the middle of their box, below their ink.
+  (Offset, int)? _underLetter(int w, int a, int b, List<LineMetrics> lines, double fs,
+      {required bool last}) {
+    final at = _ranges[w].$1;
+    final boxes = _tp.getBoxesForSelection(TextSelection(baseOffset: at + a, extentOffset: at + b));
+    if (boxes.isEmpty) return null;
+    final r = boxes.first.toRect();
+    final text = _tp.plainText.substring(at + a, at + b);
+    var line = 0;
+    while (line < lines.length - 1 &&
+        r.center.dy > lines[line].baseline + lines[line].descent) {
+      line++;
+    }
+    final tail = _always.contains(text[0]) || last && _tails.contains(text[0]);
+    final low = (tail ? .38 : .04) + (text.split('').any(_below.contains) ? .24 : 0);
+    return (Offset(r.center.dx, lines[line].baseline + fs * (low + .1)), line);
+  }
+
+  List<WaslArc> _waslArcs(AyahWasl wasl) {
+    final fs = wasl.fontSize;
+    final lines = _tp.computeLineMetrics();
+    final out = <WaslArc>[];
+    for (final (w, a, b, c, d) in wasl.joins) {
+      if (w + 1 >= _ranges.length) continue;
+      final end = _ranges[w].$2 - _ranges[w].$1;
+      final from = _underLetter(w, a, b, lines, fs, last: b >= end);
+      final to = _underLetter(w + 1, c, d, lines, fs, last: false);
+      if (from == null || to == null) continue;
+      double low(Offset p, int line) =>
+          math.max(p.dy + fs * .12, lines[line].baseline + fs * .55);
+      if (from.$2 == to.$2) {
+        out.add(WaslArc(from.$1, to.$1, low: math.max(low(from.$1, from.$2), low(to.$1, to.$2))));
+        continue;
+      }
+      // Over the line's end: out at its left edge, and in from the next's right.
+      final l = lines[from.$2], m = lines[to.$2];
+      out
+        ..add(WaslArc(from.$1, null, low: low(from.$1, from.$2), edge: l.left - fs * .15))
+        ..add(WaslArc(null, to.$1, low: low(to.$1, to.$2), edge: m.left + m.width + fs * .15));
+    }
+    return out;
   }
 
   /// The text's offset in the box: right-aligned, as Arabic runs.
@@ -202,6 +275,11 @@ class RenderAyahText extends RenderBox
       }
     }
     _tp.paint(canvas, o);
+    if (_w.wasl case final wasl?) {
+      for (final a in _arcs) {
+        paintWaslArc(canvas, o, a, wasl.color, wasl.fontSize);
+      }
+    }
     if (child case final c?) context.paintChild(c, o + _childAt);
     // A word's box is a line of text tall; its font size, about half.
     var endDrawn = false;

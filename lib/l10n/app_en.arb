@@ -1661,5 +1661,8 @@
   "exNameProfile": "Include profile name",
   "exNameBook": "Include mark book name",
   "exNamePages": "Include pages or verses",
-  "exNameDate": "Include date"
+  "exNameDate": "Include date",
+  "waslArrows": "Connection arrows",
+  "waslArrowsSub": "From the last letter read to the next, past a silent ٱ",
+  "waslNotHere": "Not on this muṣḥaf, as its words are pictures. The Reader and the generated muṣḥafs show them."
 }

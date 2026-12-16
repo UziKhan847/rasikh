@@ -4,6 +4,8 @@ import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart' show rootBundle;
 
+import 'wasl.dart';
+
 /// The muṣḥaf's premade glyph atlas for one script: every glyph its text
 /// uses, rasterised once into a few textures, and every word shaped once
 /// into glyphs and positions — generated offline by
@@ -49,6 +51,9 @@ class MushafAtlas {
   /// across and (format 5; else 1) down — its glyphs keep their full size in
   /// the atlas, the line is scaled as it's drawn.
   final Map<int, (int, double, double)> squeeze;
+
+  /// The connection arrows' joins (null: none made for this atlas).
+  WaslJoins? wasl;
 
   MushafAtlas._(
     this.upem,
@@ -124,6 +129,7 @@ class MushafAtlas {
         debugPrint('muṣḥaf atlas $s: built from different text — not used');
         return null;
       }
+      a.wasl = await WaslJoins.load(s, _crc(bytes), a.glyphId.length);
       await a.tiers.first.load();
       return a;
     } catch (e) {

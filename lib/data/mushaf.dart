@@ -52,6 +52,10 @@ bool hasPrintMargins(String script) => script == kIndoPakPrint;
 /// prints, Madani 1405 (its set has the colours apart), not 1422.
 bool canShowTajwid(String script) => !isOriginalScript(script) || script == kOldMadani;
 
+/// Whether a page of [script] can draw the connection arrows (a print's words
+/// are whole images: where their letters are isn't known).
+bool canShowWasl(String script) => !isOriginalScript(script);
+
 /// One physical line on a mushaf page.
 class MushafLine {
   final int kind; // 0 = surah header, 1 = basmala, 2 = text

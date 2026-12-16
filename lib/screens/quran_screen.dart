@@ -21,6 +21,7 @@ import '../core/settings.dart';
 import '../core/theme.dart';
 import '../data/mushaf.dart';
 import '../data/quran.dart';
+import '../data/wasl.dart';
 import '../ui/app_icons.dart';
 import '../ui/kit.dart';
 import '../ui/mark_style.dart';
@@ -201,6 +202,20 @@ class _SurahReaderScreenState extends State<SurahReaderScreen>
   List<TajwidAyah>? tajwid; // char spans for the loaded tajwid script
   String _tajwidScript = ''; // which script the spans were built for
   bool _tajwidLoading = false; // guards the build()-triggered fetch below
+  List<List<int>>? _wasl; // this sūrah's joins (see ReaderWasl), by āyah
+  String _waslScript = '', _waslLoading = '';
+
+  Future<void> _loadWasl(String script) async {
+    _waslLoading = script;
+    final all = await ReaderWasl.load(script);
+    final metas = await QuranRepo.meta();
+    if (!mounted || _waslLoading != script) return;
+    final first = metas.take(widget.meta.n - 1).fold(0, (a, m) => a + m.ayahs);
+    setState(() {
+      _wasl = all.sublist(first, first + widget.meta.ayahs);
+      _waslScript = script;
+    });
+  }
   bool get wbwMode => SettingsScope.of(context).wordByWord;
 
   /// `'<script>/<font>'` — the face is part of it because the two Madani
@@ -1093,6 +1108,9 @@ class _SurahReaderScreenState extends State<SurahReaderScreen>
           _tajwidLoading = false;
         }
       });
+    }
+    if (s.waslArrows && words != null && _waslLoading != s.quranScript) {
+      _loadWasl(s.quranScript);
     }
     final p = pal(context);
     _watchStores(s);
@@ -2295,8 +2313,10 @@ class _SurahReaderScreenState extends State<SurahReaderScreen>
     final qs = quranStyle(context);
     final tjColors = tj == null ? null : tajwidColorsFor(p);
     final strip = s.stripTashkil;
+    final joins = s.waslArrows && _waslScript == s.quranScript ? _wasl![i] : null;
+    final (arcs, silent) = joins == null ? (null, null) : _waslIn(i, joins, strip);
     final textKey = '${s.quranScript}|${qs.fontFamily}|${qs.fontSize}|${qs.color}|'
-        '$strip|${tj != null}|${s.appTheme}|${tokens.length}';
+        '$strip|${tj != null}|${joins != null}|${s.appTheme}|${tokens.length}';
     // The spans as they were while the look is the same (a word tick, a
     // mark): built again only for new text, a new font or colours.
     final cacheKey = '$textKey|${identityHashCode(tj)}|${identityHashCode(tokens)}';
@@ -2311,8 +2331,9 @@ class _SurahReaderScreenState extends State<SurahReaderScreen>
       }());
       spans = [
         for (var w = 0; w < tokens.length; w++)
-          tj != null && !strip
-              ? _tajwidWordSpan(i, w, tokens[w], tj, qs, tjColors!)
+          tj != null && !strip || joins != null
+              ? _tajwidWordSpan(i, w, tokens[w], strip ? null : tj, qs, tjColors ?? const [],
+                  silent: silent?[w], strip: strip)
               : TextSpan(text: strip ? stripTashkil(tokens[w]) : tokens[w], style: qs),
       ];
       _spanCache[i] = (cacheKey, spans);
@@ -2332,6 +2353,7 @@ class _SurahReaderScreenState extends State<SurahReaderScreen>
         for (var w = 0; w < tokens.length; w++) _fluencyOf(_fluencyMarks, s.quranScript, i, w)
       ],
       fluencyColor: fluencyColor(dark: p.isDark),
+      wasl: arcs == null ? null : AyahWasl(arcs, p.acc, qs.fontSize!),
       onTap: (w) {
         if (_marksTool) {
           _markCardWord(i, w);
@@ -2503,10 +2525,63 @@ class _SurahReaderScreenState extends State<SurahReaderScreen>
     );
   }
 
-  /// Char-accurate tajwīd coloring for a single word (either script).
+  static final _sign = RegExp(r'[\u0615\u0617\u06D6-\u06DC\u06DE\u06E9\u08D3-\u08D8\u08DA-\u08E2\u200F ]');
+  static final _mark = RegExp(r'[\u034F\u064B-\u065F\u0670\u06D6-\u06ED\u08D3-\u08FF\u200C-\u200F]');
+
+  /// Āyah [i]'s connection arrows ([joins], in its text), and the characters
+  /// of each word that they pass over — in the words as shown: without their
+  /// signs when [strip].
+  (List<(int, int, int, int, int)>, Map<int, (int, int)>) _waslIn(
+      int i, List<int> joins, bool strip) {
+    final raw = ayahs![i];
+    final ranges = _wordRanges(raw);
+    final arcs = <(int, int, int, int, int)>[];
+    final silent = <int, (int, int)>{};
+    for (var k = 0; k + 2 < joins.length; k += 3) {
+      final src = joins[k], end = joins[k + 1], dst = joins[k + 2];
+      final w = ranges.indexWhere((r) => src >= r.$1 && src < r.$2);
+      if (w < 0 || w + 1 >= ranges.length) continue;
+      final (a0, b0) = ranges[w];
+      final (a1, b1) = ranges[w + 1];
+      int shown(int from, int at) =>
+          strip ? stripTashkil(raw.substring(from, at)).length : at - from;
+      // The letters' own signs, without a stop's.
+      int own(int at, int limit) {
+        var e = at + 1;
+        while (e < limit && _mark.hasMatch(raw[e]) && !_sign.hasMatch(raw[e])) {
+          e++;
+        }
+        return e;
+      }
+
+      // (A hamzah on the line is a sign only: without signs, its kashīda's
+      // place is the letter before's.)
+      var s0 = shown(a0, src);
+      final s1 = shown(a0, own(src, end));
+      if (s1 <= s0) s0 = math.max(0, s1 - 1);
+      arcs.add((w, s0, math.max(s1, s0 + 1), shown(a1, dst), math.max(shown(a1, own(dst, b1)), shown(a1, dst) + 1)));
+      // Dropped at the word's end: up to a stop's sign.
+      var e = end;
+      while (e < b0 && !_sign.hasMatch(raw[e])) {
+        e++;
+      }
+      if (e > end) silent[w] = (shown(a0, end), shown(a0, e));
+      // The alif (past a ۞), and a lām read as the letter after it. An
+      // Indo-Pak alif that bears a tanwīn's nūn is read for it.
+      var a = raw.indexOf(RegExp('[ٱا]'), a1);
+      final next = own(a, dst);
+      if (raw.substring(a, next).contains('\u06e8')) a = next;
+      if (a < dst) silent[w + 1] = (shown(a1, a), shown(a1, dst));
+    }
+    return (arcs, silent);
+  }
+
+  /// Char-accurate tajwīd coloring for a single word (either script); its
+  /// characters [silent] as silent letters, over any rule's colour. [strip]:
+  /// the word without its signs.
   InlineSpan _tajwidWordSpan(int ayahIdx, int w, String displayText,
-      TajwidAyah tj, TextStyle qs, List<Color> colors,
-      {GestureRecognizer? recognizer}) {
+      TajwidAyah? tj, TextStyle qs, List<Color> colors,
+      {GestureRecognizer? recognizer, (int, int)? silent, bool strip = false}) {
     final raw = ayahs![ayahIdx];
     final ranges = _wordRanges(raw);
     if (w >= ranges.length) {
@@ -2514,12 +2589,20 @@ class _SurahReaderScreenState extends State<SurahReaderScreen>
     }
     final (wa, wb) = ranges[w];
     final cuts = <(int, int, int)>[]; // local start, end, rule
-    for (final sp in tj.spans) {
-      final a = sp[0].clamp(wa, wb), b = sp[1].clamp(wa, wb);
-      if (b > a) cuts.add((a - wa, b - wa, sp[2]));
+    for (final sp in tj?.spans ?? const <List<int>>[]) {
+      final a = sp[0].clamp(wa, wb) - wa, b = sp[1].clamp(wa, wb) - wa;
+      if (b <= a) continue;
+      if (silent != null && a < silent.$2 && b > silent.$1) {
+        // What's left of it beside the silent letters.
+        if (a < silent.$1) cuts.add((a, silent.$1, sp[2]));
+        if (b > silent.$2) cuts.add((silent.$2, b, sp[2]));
+        continue;
+      }
+      cuts.add((a, b, sp[2]));
     }
+    if (silent != null) cuts.add((silent.$1, silent.$2, -1));
     cuts.sort((x, y) => x.$1.compareTo(y.$1));
-    final word = raw.substring(wa, wb);
+    final word = strip ? stripTashkil(raw.substring(wa, wb)) : raw.substring(wa, wb);
     final children = <TextSpan>[];
     var pos = 0;
     for (final (a, b, r) in cuts) {
@@ -2530,7 +2613,7 @@ class _SurahReaderScreenState extends State<SurahReaderScreen>
       }
       children.add(TextSpan(
           text: word.substring(a, b),
-          style: qs.copyWith(color: colors[r]),
+          style: qs.copyWith(color: r < 0 ? tajwidColorsFor(pal(context))[13] : colors[r]),
           recognizer: recognizer));
       pos = b;
     }
@@ -3588,6 +3671,17 @@ class _ReaderSettingsSheet extends StatelessWidget {
                       if (v) s.tajwidColors = false;
                     })),
           ),
+          // (In the cards and the flowing text; the word grid keeps its
+          // words in boxes of their own.)
+          if (!s.wordByWord)
+            QRow(
+              key: const ValueKey('reader-wasl'),
+              title: context.l10n.waslArrows,
+              subtitle: context.l10n.waslArrowsSub,
+              control: QSwitch(
+                  value: s.waslArrows,
+                  onChanged: (v) => s.update(() => s.waslArrows = v)),
+            ),
         ]),
         QSectionLabel(context.l10n.layout),
         QGroup(children: [

@@ -1123,5 +1123,8 @@
   "exNameProfile": "Incluir el nombre del perfil",
   "exNameBook": "Incluir el nombre del cuaderno",
   "exNamePages": "Incluir páginas o aleyas",
-  "exNameDate": "Incluir la fecha"
+  "exNameDate": "Incluir la fecha",
+  "waslArrows": "Flechas de enlace",
+  "waslArrowsSub": "De la última letra pronunciada a la siguiente, saltando una ٱ muda",
+  "waslNotHere": "No en este muṣḥaf, cuyas palabras son imágenes. El Lector y los muṣḥafs generados las muestran."
 }

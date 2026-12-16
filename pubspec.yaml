@@ -62,6 +62,7 @@ flutter:
     - assets/quran/i/
     - assets/quran/t/
     - assets/quran/t_indopak/
+    - assets/quran/wasl/
   fonts:
     - family: UthmanicHafs
       fonts:

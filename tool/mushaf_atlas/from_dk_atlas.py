@@ -12,6 +12,8 @@ muṣḥaf's atlas, in the app's own format:
 
     tool/mushaf_atlas/.venv/bin/python tool/mushaf_atlas/from_dk_atlas.py [docs/new_generated_1422.zip]
 
+Then run gen_wasl.py (the connection arrows are made for one atlas).
+
 (The venv of gen_atlas.py: see its setup. HarfBuzz ties each glyph to its
 letters, for tajwīd.)
 
@@ -48,15 +50,12 @@ import sys
 import zipfile
 from collections import Counter
 
-import difflib
-import tempfile
-
 import numpy as np
-import uharfbuzz as hb
 from fontTools.ttLib import TTFont
 from PIL import Image
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from from_dk_letters import Letters  # noqa: E402
 from tajwid_letters import align as line_up, glyph_rules, letter_rules, reader_word_ranges  # noqa: E402
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
@@ -317,48 +316,11 @@ def main():
         widths.setdefault(pg, {})[li] = round(width * fx / em_mm, 3)
 
     # ── tajwīd: each glyph's letter, then the letter's rule ──
-    with tempfile.NamedTemporaryFile(suffix='.otf') as ff:
-        ff.write(z.read('font/DigitalKhatt-NewMadina.otf'))
-        ff.flush()
-        hb_font = hb.Font(hb.Face(hb.Blob.from_file_path(ff.name)))
-
-    def base(name):
-        # The letter's or sign's name, whatever its form: the layout picks
-        # other forms than the font by itself (kaf.init.ii, heh.init).
-        name = name or ''
-        return name if name.startswith('waqf.') else name.split('.')[0]
+    glyph_letters = Letters(z, sprites)
 
     def letters_of(t):
         """Each glyph of token t (as written) → its character index, or None."""
-        buf = hb.Buffer()
-        buf.add_str(tok[t])
-        buf.direction, buf.script, buf.language = 'rtl', 'Arab', 'ar'
-        buf.cluster_level = hb.BufferClusterLevel.CHARACTERS
-        hb.shape(hb_font, buf, {})
-        shaped = [(i.codepoint, hb_font.glyph_to_string(i.codepoint), i.cluster)
-                  for i in reversed(buf.glyph_infos)]  # reading order
-        ours = [(sprites[g & 0x7FFF].get('glyphId'), sprites[g & 0x7FFF].get('glyphName'))
-                for g, _, _ in tok_shape[t]]
-        out = [None] * len(ours)
-        sm = difflib.SequenceMatcher(None, [base(n) for _, n in ours],
-                                     [base(n) for _, n, _ in shaped], autojunk=False)
-        for a, b, size in sm.get_matching_blocks():
-            for k in range(size):
-                out[a + k] = shaped[b + k][2]
-        # Marks in another order than the font's: the same sign, left over.
-        left = [j for j in range(len(shaped)) if shaped[j][2] not in out]
-        for k in range(len(out)):
-            j = next((j for j in left if base(shaped[j][1]) == base(ours[k][1])), None)
-            if out[k] is None and j is not None:
-                out[k] = shaped[j][2]
-                left.remove(j)
-        # A glyph the layout added (a kashīda), or left unmatched: its
-        # neighbour's letter.
-        for k in range(len(out)):
-            if out[k] is None and ours[k][0] is not None:
-                out[k] = next((out[j] for j in range(k - 1, -1, -1) if out[j] is not None),
-                              next((out[j] for j in range(k + 1, len(out)) if out[j] is not None), None))
-        return out
+        return glyph_letters.of(tok[t], [g & 0x7FFF for g, _, _ in tok_shape[t]])
 
     tj = [[] for _ in tok]
     stats = Counter()

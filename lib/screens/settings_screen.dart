@@ -26,7 +26,7 @@ import 'about_screen.dart';
 import 'downloads_screen.dart';
 import '../core/mushaf_edition.dart' show mushafEditionName;
 import '../data/mushaf.dart'
-    show isOriginalScript, canShowTajwid, hasPrintMargins;
+    show isOriginalScript, canShowTajwid, canShowWasl, hasPrintMargins;
 import '../ui/adaptive_sheet.dart';
 import 'mushaf/edition_picker.dart';
 import 'mushaf/mushaf_style_screen.dart';
@@ -454,6 +454,16 @@ class _Mushaf extends StatelessWidget {
               onChanged: canShowTajwid(script)
                   ? (v) => s.update(() => s.mushafTajwid = v)
                   : null,
+            ),
+          ),
+          // (The Reader's too: on whatever the muṣḥaf.)
+          QRow(
+            key: const ValueKey('settings-wasl'),
+            title: l.waslArrows,
+            subtitle: canShowWasl(script) ? l.waslArrowsSub : l.waslNotHere,
+            control: QSwitch(
+              value: s.waslArrows,
+              onChanged: (v) => s.update(() => s.waslArrows = v),
             ),
           ),
           if (hasPrintMargins(script))

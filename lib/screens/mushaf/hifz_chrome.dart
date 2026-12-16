@@ -1804,6 +1804,15 @@ extension _HifzChrome on _MushafPageScreenState {
               set(() => s.mushafTajwid = v == 'tajwid');
             },
           ),
+          if (canShowWasl(_script))
+            SwitchListTile(
+              key: const ValueKey('quick-wasl'),
+              contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+              dense: true,
+              title: Text(l.waslArrows, style: uiStyle(pop, size: 14)),
+              value: s.waslArrows,
+              onChanged: (v) => set(() => s.waslArrows = v),
+            ),
         ]);
       });
     });

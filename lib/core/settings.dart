@@ -347,6 +347,10 @@ class AppSettings extends ChangeNotifier implements DesignPrefs {
   bool toolHintSeen = false;
   bool mushafTajwid = false; // tajwīd colours on the muṣḥaf page
 
+  /// Connection arrows, on the generated muṣḥafs and in the Reader: from the
+  /// last letter read to the next one read past a hamzat al-waṣl.
+  bool waslArrows = false;
+
   /// The app in the colours of the muṣḥaf read, where it has its own (the
   /// Indo-Pak print's black and white, the Bahrainy's blue and gold, the
   /// 1405's with its tajwīd): lib/core/edition_theme.dart.
@@ -625,6 +629,7 @@ class AppSettings extends ChangeNotifier implements DesignPrefs {
     };
     toolHintSeen = m['toolHintSeen'] ?? false;
     mushafTajwid = m['mushafTajwid'] ?? false;
+    waslArrows = m['waslArrows'] ?? false;
     matchMushaf = m['matchMushaf'] ?? true;
     exportLines = m['exportLines'] ?? true;
     exportNameProfile = m['exportNameProfile'] ?? true;
@@ -732,6 +737,7 @@ class AppSettings extends ChangeNotifier implements DesignPrefs {
         'reviewScope': reviewScope,
         'toolHintSeen': toolHintSeen,
         'mushafTajwid': mushafTajwid,
+        'waslArrows': waslArrows,
         'matchMushaf': matchMushaf,
         'exportLines': exportLines,
         'exportNameProfile': exportNameProfile,
