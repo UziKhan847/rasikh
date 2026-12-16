@@ -65,7 +65,7 @@ void main() {
     });
 
     test('the āyah markers and banner frames in their own colours, the digits in ink', () {
-      var markers = 0, frames = 0, digits = 0;
+      var markers = 0, frames = 0, digits = 0, hizb = 0, sajdah = 0;
       for (var p = 1; p <= 604; p++) {
         final manifest = high.reader.page(p);
         final d = high.dataOf(p);
@@ -81,6 +81,15 @@ void main() {
             case SharedKind.digit:
               digits++;
               expect(d.sharedInColour[i], 0);
+            // One shape each, in ink, on its āyah.
+            case SharedKind.hizb:
+              hizb++;
+              expect(d.sharedInColour[i], 0);
+              expect(d.sharedToken[i], greaterThanOrEqualTo(0), reason: 'p.$p');
+            case SharedKind.sajdah:
+              sajdah++;
+              expect(d.sharedInColour[i], 0);
+              expect(d.sharedToken[i], greaterThanOrEqualTo(0), reason: 'p.$p');
             default:
           }
         }
@@ -88,6 +97,8 @@ void main() {
       expect(markers, 6236);
       expect(frames, 114);
       expect(digits, 12932);
+      expect(hizb, 196);
+      expect(sajdah, 15);
     });
 
     test('15 lines a page (the opening pages 8), each word on its line', () {

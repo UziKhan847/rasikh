@@ -1546,6 +1546,7 @@ class RenderMushafLine extends RenderBox implements MouseTrackerAnnotation {
   // ── taps ──
 
   TapAndLongPressGestureRecognizer? _recognizer;
+  EagerGestureRecognizer? _claim;
   int? _down;
 
   /// The token under [p], if any: an āyah marker's target reaches into the
@@ -1590,6 +1591,9 @@ class RenderMushafLine extends RenderBox implements MouseTrackerAnnotation {
     if (event.kind == PointerDeviceKind.mouse &&
         _down! < words.length &&
         (handlers.onMouseWord?.call(words[_down!], event.buttons, event.position) ?? false)) {
+      // The press is the word's: dragged on (Shift, over more words), the page
+      // mustn't scroll, or a zoomed one move, under it.
+      (_claim ??= EagerGestureRecognizer()).addPointer(event);
       return;
     }
     // Fires straight from the pointer-up instead of waiting to win the
@@ -1620,6 +1624,7 @@ class RenderMushafLine extends RenderBox implements MouseTrackerAnnotation {
   @override
   void dispose() {
     _recognizer?.dispose();
+    _claim?.dispose();
     super.dispose();
   }
 

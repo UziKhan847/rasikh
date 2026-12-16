@@ -609,6 +609,7 @@ class RenderOriginalPage extends RenderBox implements MouseTrackerAnnotation {
   // ── taps ──
 
   TapAndLongPressGestureRecognizer? _recognizer;
+  EagerGestureRecognizer? _claim;
   int? _down;
 
   @override
@@ -623,6 +624,9 @@ class RenderOriginalPage extends RenderBox implements MouseTrackerAnnotation {
     final mouseWd = event.kind == PointerDeviceKind.mouse ? _wordAt(_down!) : null;
     if (mouseWd != null &&
         (handlers.onMouseWord?.call(mouseWd, event.buttons, event.position) ?? false)) {
+      // The press is the word's: dragged on (Shift, over more words), the page
+      // mustn't scroll, or a zoomed one move, under it.
+      (_claim ??= EagerGestureRecognizer()).addPointer(event);
       return;
     }
     (_recognizer ??= TapAndLongPressGestureRecognizer(
@@ -649,6 +653,7 @@ class RenderOriginalPage extends RenderBox implements MouseTrackerAnnotation {
   @override
   void dispose() {
     _recognizer?.dispose();
+    _claim?.dispose();
     super.dispose();
   }
 

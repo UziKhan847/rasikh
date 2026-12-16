@@ -33,7 +33,7 @@ void main() {
     MarksStore.ayahWords = (g) => MushafRepo.wordCount('uthmani', g);
   });
 
-  Future<(MarksStore, String)> home(WidgetTester tester) async {
+  Future<(MarksStore, String)> home(WidgetTester tester, {void Function(AppSettings)? set}) async {
     tester.view.physicalSize = const Size(1400, 900);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -46,6 +46,7 @@ void main() {
       ..onboarded = true
       ..toolHintSeen = true
       ..desktopMode = 'on';
+    set?.call(s);
     final m = MarksStore(persistence: MemoryMarksPersistence(), saveDelay: Duration.zero);
     await m.load();
     final b = m.ensureActiveBook('Me').id;
@@ -210,6 +211,51 @@ void main() {
     expect(m.marksOf(b), hasLength(1));
     expect(drawn()[WordRef.fromGlobal(g, 2).key]?.open, MarkType.doubt,
         reason: 'only the mark made before; no preview left');
+    await tester.pump(const Duration(seconds: 3));
+    await m.flush();
+  });
+
+  testWidgets('one page across the width, which scrolls: Shift and a drag takes '
+      'the words and leaves the page where it is; a plain drag still scrolls it', (tester) async {
+    final (m, b) = await home(tester, set: (s) => s.hifzLandscapePages = 'wide');
+    ScrollableState page() => tester
+        .stateList<ScrollableState>(find.byType(Scrollable))
+        .firstWhere((s) => s.position.axis == Axis.vertical && s.position.maxScrollExtent > 100);
+    // Words of two lines that are on the screen.
+    final words = {
+      for (final e in wordsOnScreen(tester).entries)
+        if (e.value.dy > 150 && e.value.dy < 700 && e.value.dx > 200 && e.value.dx < 1200) e.key: e.value,
+    };
+    final from = words.entries.first;
+    final to = words.entries.firstWhere((e) => e.value.dy > from.value.dy + 100);
+    final at = page().position.pixels;
+
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    final mouse = await tester.startGesture(from.value, kind: PointerDeviceKind.mouse);
+    await tester.pump();
+    for (var i = 1; i <= 8; i++) {
+      await mouse.moveTo(Offset.lerp(from.value, to.value, i / 8)!);
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    expect(page().position.pixels, at, reason: 'the page stays');
+    await mouse.up();
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.pumpAndSettle();
+    expect(page().position.pixels, at);
+    await tester.tap(find.text('Mistake'));
+    await tester.pumpAndSettle();
+    final mark = m.marksOf(b).single;
+    expect(mark.ref, WordRef.fromGlobal(from.key.$1, from.key.$2));
+    expect(mark.to, WordRef.fromGlobal(to.key.$1, to.key.$2));
+
+    final plain = await tester.startGesture(to.value, kind: PointerDeviceKind.mouse);
+    for (var i = 0; i < 5; i++) {
+      await plain.moveBy(const Offset(0, -30));
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    expect(page().position.pixels, greaterThan(at), reason: 'without Shift it scrolls');
+    await plain.up();
+    await tester.pumpAndSettle();
     await tester.pump(const Duration(seconds: 3));
     await m.flush();
   });

@@ -54,9 +54,12 @@ EDITIONS = {
                 prefix='new_madani_vector/pages/', fixed=None,
                 layout='assets/quran/mushaf_n_layout.json', px=13.6, pitch=205.875),
     # The Bahraini muṣḥaf (ʿUthmān Ṭāhā's, after the 1422): 5 px a PDF point.
+    # All its pages are in bahrainy_mushaf_files.zip (BH_SVGS: where that is);
+    # the corrected ones, over them, in bahrainy_fixed.zip.
     'bahraini': dict(id='bahraini', root=os.environ.get('BH_ROOT', 'assets/quran/bahraini'),
-                     svgs='docs/bahrainy_mushaf_files.zip', inner='svgs.zip',
+                     svgs=os.environ.get('BH_SVGS', 'docs/bahrainy_mushaf_files.zip'), inner='svgs.zip',
                      prefix='svg/', fixed=None,
+                     over=('docs/bahrainy_fixed.zip', 'bahraini_fixed_svgs.zip'),
                      layout=os.environ.get('BH_LAYOUT', 'assets/quran/mushaf_b_layout.json'),
                      px=5 * 72 / 25.4, pitch=191.0),
 }
@@ -109,6 +112,13 @@ def svg_text(z, page):
     fixed = ED['fixed'] and f"{ED['fixed']}/{page}.svg"
     if fixed and os.path.exists(fixed):
         return open(fixed, encoding='utf8', errors='ignore').read()
+    if 'over' in ED:
+        if 'over_zip' not in ED:
+            outer, inner = ED['over']
+            ED['over_zip'] = zipfile.ZipFile(io.BytesIO(zipfile.ZipFile(outer).read(inner)))
+            ED['over_names'] = set(ED['over_zip'].namelist())
+        if f"{ED['prefix']}{page}.svg" in ED['over_names']:
+            z = ED['over_zip']
     return z.read(f"{ED['prefix']}{page}.svg").decode('utf8', 'ignore')
 
 
