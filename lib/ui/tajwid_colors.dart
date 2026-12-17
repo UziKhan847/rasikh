@@ -7,10 +7,14 @@ import '../data/wasl.dart' show WaslLook;
 /// reader and the muṣḥaf.
 List<Color> tajwidColorsForDark(bool dark) => dark ? _tjNight : _tjLight;
 
-/// The connection arrows in [accent]; the letters they pass over as tajwīd
-/// colours a silent letter.
-WaslLook waslLook(Color accent, {required bool dark}) =>
-    (arrow: accent, silent: tajwidColorsForDark(dark)[13]);
+/// The connection arrows ([level]: see [WaslLook]) and the starting [vowels]
+/// in [accent]; the letters passed over as tajwīd colours a silent letter.
+/// Null: neither's on.
+WaslLook? waslLook(Color accent,
+        {required bool dark, required int level, required bool vowels}) =>
+    level == 0 && !vowels
+        ? null
+        : (arrow: accent, silent: tajwidColorsForDark(dark)[13], level: level, vowels: vowels);
 
 const _tjLight = <Color>[
   Color(0xFF1E8A86), // 0 ghunnah

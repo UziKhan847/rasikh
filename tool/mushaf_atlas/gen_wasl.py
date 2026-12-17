@@ -1,10 +1,13 @@
 """The connection arrows' data (see wasl.py), from the app's texts and atlases:
 
     assets/quran/wasl/reader_{uthmani,indopak}.json
-        per āyah (global order): src, end, dst, src, end, dst … in its text
+        per āyah (global order), in its text: "joins" (src, end, dst, src, end,
+        dst …), "inner" (the same, within its words) and "starts" (a waṣl it
+        may be begun on, its vowel …)
     assets/quran/wasl/atlas_{uthmani,indopak}.bin
-        per join: the word's token, the glyphs the arrow leaves and reaches,
-        and the glyphs that aren't read
+        the joins, then those within words: the word's token, the glyphs the
+        arrow leaves and reaches, and the glyphs that aren't read; then the
+        starts: the word's token, its alif's glyph, the vowel
 
     tool/mushaf_atlas/.venv/bin/python tool/mushaf_atlas/gen_wasl.py
 
@@ -22,7 +25,7 @@ import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from gen_atlas import SCRIPTS, Shaper, fnv1a, load, text_lines, tokenize  # noqa: E402
 from tajwid_letters import STOPS, reader_word_ranges  # noqa: E402
-from wasl import NUN, joins  # noqa: E402
+from wasl import NUN, inner, joins, start_places, start_vowel  # noqa: E402
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
 OUT = os.path.join(ROOT, 'assets', 'quran', 'wasl')
@@ -110,7 +113,7 @@ def atlas_joins(script):
     atlas = Bin(script)
     assert atlas.crc == fnv1a(tok), f'{script}: the atlas is of another text'
     letters = uthmani_letters(tok, atlas) if script == 'uthmani' else indopak_letters(tok, first)
-    stats, rows = Counter(), []
+    stats, rows, within, begun = Counter(), [], [], []
 
     def covering(chars, c):
         """The glyph drawn for character [c]: the largest of its letter's."""
@@ -123,11 +126,13 @@ def atlas_joins(script):
         for t in toks:
             words.append((len(text), len(text) + len(tok[t])))
             text += tok[t] + ' '
-        for src, end, dst in joins(text, words, indopak=script == 'indopak'):
+        ip = script == 'indopak'
+        both = [(j, 1) for j in joins(text, words, ip)] + [(j, 0) for j in inner(text, words, ip)]
+        for (src, end, dst), on in both:
             k = next(i for i, (x, y) in enumerate(words) if x <= src < y)
             t = toks[k]
             ends = []
-            for tt, kk, c in ((t, k, src), (t + 1, k + 1, dst)):
+            for tt, kk, c in ((t, k, src), (t + on, k + on, dst)):
                 chars, gl = letters(tt), atlas.glyphs(tt)
                 assert len(chars) == len(gl), (script, tt, tok[tt])
                 assert len(gl) < 128
@@ -140,35 +145,54 @@ def atlas_joins(script):
             grey = []
             (sg, _, chars, kk), (dg, dat, dchars, dk) = ends
             for g, c in enumerate(chars):
-                if c is not None and words[kk][0] + c >= end and not sign(tok[t][c]):
+                if c is not None and words[kk][0] + c >= end and not sign(tok[t][c]) and (on or c < dat):
                     grey.append(g)
-            for g, c in enumerate(dchars):
+            for g, c in enumerate(dchars if on else []):
                 if c is not None and c < dat and tok[t + 1][c] not in NUN + STOPS + 'ِ':
                     grey.append(g | NEXT)
-            if not any(g & NEXT for g in grey):
+            if not any(g & NEXT or not on for g in grey):
                 stats['alif not found'] += 1
-            rows.append((t, sg, dg, grey))
-    out = bytearray(b'WSL1')
-    out += struct.pack('<III', atlas.crc, atlas.count, len(rows))
-    out += np.array([r[0] for r in rows], '<u4').tobytes()
-    out += np.cumsum([0] + [len(r[3]) for r in rows]).astype('<u4').tobytes()
+            (rows if on else within).append((t, sg, dg, grey))
+        for k, x in start_places(text, words, ip):
+            v = start_vowel(text[x:words[k][1]])
+            if v is None:
+                continue
+            t = toks[k]
+            gl = atlas.glyphs(t)
+            at, gs = covering(letters(t), x - words[k][0])
+            assert gs and text[words[k][0] + at] == text[x], tok[t]
+            begun.append((t, max(gs, key=lambda g: int(atlas.h[gl[g]])), v))
+    out = bytearray(b'WSL2')
+    out += struct.pack('<IIIII', atlas.crc, atlas.count, len(rows), len(within), len(begun))
+    for js in (rows, within):
+        js.sort(key=lambda r: r[0])
+        out += np.array([r[0] for r in js], '<u4').tobytes()
+        out += np.cumsum([0] + [len(r[3]) for r in js]).astype('<u4').tobytes()
+        for k in (1, 2):
+            out += bytes(r[k] for r in js)
+        out += bytes(g for r in js for g in r[3])
+        out += bytes(-len(out) % 4)
+    out += np.array([r[0] for r in begun], '<u4').tobytes()
     for k in (1, 2):
-        out += bytes(r[k] for r in rows)
-    out += bytes(g for r in rows for g in r[3])
+        out += bytes(r[k] for r in begun)
     with open(os.path.join(OUT, f'atlas_{script}.bin'), 'wb') as f:
         f.write(out)
-    print(f'{script}: {len(rows)} joins, {len(out) / 1000:.0f} KB, {dict(stats)}')
+    print(f'{script}: {len(rows)} joins, {len(within)} within words, {len(begun)} starts, {len(out) / 1000:.0f} KB, {dict(stats)}')
 
 
 def reader_joins(script):
-    cfg, out = SCRIPTS[script], []
+    cfg, out, ip = SCRIPTS[script], {'joins': [], 'inner': [], 'starts': []}, script == 'indopak'
     for s in range(1, 115):
         for ayah in load(f"assets/quran/{cfg['reader']}/{s}.json"):
-            js = joins(ayah, reader_word_ranges(ayah), indopak=script == 'indopak')
-            out.append([x for j in js for x in j])
+            words = reader_word_ranges(ayah)
+            out['joins'].append([x for j in joins(ayah, words, ip) for x in j])
+            out['inner'].append([x for j in inner(ayah, words, ip) for x in j])
+            begun = [(x, start_vowel(ayah[x:words[k][1]])) for k, x in start_places(ayah, words, ip)]
+            out['starts'].append([x for b in begun if b[1] is not None for x in b])
     with open(os.path.join(OUT, f'reader_{script}.json'), 'w') as f:
         json.dump(out, f, separators=(',', ':'))
-    print(f'{script}: the Reader, {sum(map(len, out)) // 3} joins')
+    print(f'{script}: the Reader, {sum(map(len, out["joins"])) // 3} joins, '
+          f'{sum(map(len, out["inner"])) // 3} within words, {sum(map(len, out["starts"])) // 2} starts')
 
 
 if __name__ == '__main__':

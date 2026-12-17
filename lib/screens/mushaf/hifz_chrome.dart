@@ -772,10 +772,11 @@ extension _HifzChrome on _MushafPageScreenState {
             paper,
             AppIcons.link,
             context.l10n.waslArrows,
-            (_) => s.update(() => s.waslArrows = !s.waslArrows),
-            on: s.waslArrows,
+            (_) => nextWaslLevel(context, s),
+            on: s.waslLevel > 0,
             key: const ValueKey('wasl-chip'),
-            drawn: (c) => CustomPaint(size: const Size.square(13), painter: WaslIconPainter(c)),
+            drawn: (c) => CustomPaint(
+                size: const Size.square(13), painter: WaslIconPainter(c, level: s.waslLevel)),
           ),
         ],
       ];
@@ -1837,15 +1838,28 @@ extension _HifzChrome on _MushafPageScreenState {
               set(() => s.mushafTajwid = v == 'tajwid');
             },
           ),
-          if (canShowWasl(_script))
+          if (canShowWasl(_script)) ...[
+            _popoverLabel(pop, l.waslArrows),
+            // As wide as its labels: in equal parts, the middle one is cut.
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: QSegmented<int>(
+                key: const ValueKey('quick-wasl'),
+                expand: false,
+                options: waslLevels(l),
+                value: s.waslLevel,
+                onChanged: (v) => set(() => s.waslLevel = v),
+              ),
+            ),
             SwitchListTile(
-              key: const ValueKey('quick-wasl'),
+              key: const ValueKey('quick-start-vowels'),
               contentPadding: const EdgeInsets.symmetric(horizontal: 4),
               dense: true,
-              title: Text(l.waslArrows, style: uiStyle(pop, size: 14)),
-              value: s.waslArrows,
-              onChanged: (v) => set(() => s.waslArrows = v),
+              title: Text(l.waslVowels, style: uiStyle(pop, size: 14)),
+              value: s.waslVowels,
+              onChanged: (v) => set(() => s.waslVowels = v),
             ),
+          ],
         ]);
       });
     });

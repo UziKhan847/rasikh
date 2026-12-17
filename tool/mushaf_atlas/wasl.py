@@ -8,6 +8,10 @@ long vowel dropped before the ٱ, its silent alif, the ٱ, a lām read as the su
 letter after it — isn't read. None at an āyah's first word, nor after a stop
 that has to be made (ۘ); the Indo-Pak text also writes the alif's own vowel
 where it has the reader stop and begin again.
+
+Two more: inner(), the same within a word (وَٱلشَّمۡسِ: from the wāw to the shīn);
+and starts(), the vowel a reader begins with on a ٱ, where they may: an āyah's
+first word, or after a stop's sign.
 """
 import unicodedata
 
@@ -69,4 +73,74 @@ def joins(text, words, indopak=False):
         if text[dst[0]] == 'ل' and bare and SHADDAH in text[us[2][0]:us[2][1]]:
             dst = us[2]
         out.append((src[0], src[1], dst[0]))
+    return out
+
+
+PREFIXES = ('و', 'ب', 'ف', 'ك', 'ل', 'وب', 'ت', 'افب', 'اب', 'اف', 'وت', 'ال', 'لب')
+
+
+def inner(text, words, indopak=False):
+    """The joins within a word: (src, end, dst), as joins()'s."""
+    out = []
+    for a, b in words:
+        us = units(text, a, b)
+        for k in range(1, len(us) - 1):
+            x, e = us[k]
+            if indopak:
+                # A plain alif, after one of the words written onto it.
+                before = ''.join(text[p] for p, _ in us[:k])
+                if text[x] != 'ا' or text[x + 1:e].strip() \
+                        or before not in PREFIXES or before[-1] == 'ت' and text[us[k + 1][0]] != 'ل':
+                    continue
+            elif text[x] != 'ٱ':
+                continue
+            dst = us[k + 1]
+            signs = text[dst[0] + 1:dst[1]]
+            if not any(c in VOWELS or c in SUKUN for c in signs) and text[dst[0]] == 'ل' \
+                    and k + 2 < len(us) and SHADDAH in text[us[k + 2][0]:us[k + 2][1]]:
+                dst = us[k + 2]
+            elif indopak and not any(c in SUKUN + SHADDAH for c in signs):
+                continue
+            src = us[k - 1]
+            out.append((src[0], src[1], dst[0]))
+    return out
+
+
+FATHA, KASRA, DAMMA = range(3)
+STOP = 'ۖۗۚۘؕ'  # (not ۙ: no stop there)
+
+# Third letters with a ḍammah that isn't the verb's own: the plural's, on a
+# verb that ends in yāʾ (ٱمۡشُواْ, from يَمۡشِي), or a noun's case (ٱبۡنُ).
+NOT_DAMMA = ('ٱمش', 'ٱقض', 'ٱبن', 'ٱمض', 'ٱئت', 'ٱسم', 'ٱمرؤ', 'ٱثن')
+# A lām of the word's own, not the article's: ٱلۡتَقَى, ٱلۡتَفَّتِ.
+OWN_LAM = ('ٱلتق', 'ٱلتف', 'ٱلتم')
+
+
+def start_vowel(word):
+    """The vowel [word] (from its waṣl) is begun with; None: more than a
+    vowel changes (ٱئۡتُونِي is begun إِيتُونِي)."""
+    us = units(word, 0, len(word))
+    letters = 'ٱ' + ''.join(word[a] for a, _ in us[1:])
+    if letters[1] == 'ل' and not (letters.startswith(OWN_LAM) and any(c in SUKUN for c in word[us[1][0]:us[1][1]])):
+        return FATHA
+    if letters[1] in 'ئؤ' or any(c in HAMZA for c in word[us[1][0]:us[1][1]]):
+        return None
+    third = us[1] if SHADDAH in word[us[1][0]:us[1][1]] else us[2]
+    if 'ُ' in word[third[0]:third[1]] and not letters.startswith(NOT_DAMMA):
+        return DAMMA
+    return KASRA
+
+
+def start_places(text, words, indopak=False):
+    """[(word's index, its alif)] where a reader may begin on a waṣl."""
+    out = []
+    for k, (a, b) in enumerate(words):
+        if k and not any(c in STOP for c in text[slice(*words[k - 1])]):
+            continue
+        us = units(text, a, b)
+        x, e = us[0]
+        # (The Indo-Pak text mostly writes the vowel there itself.)
+        if text[x] == ('ا' if indopak else 'ٱ') and not (
+                indopak and any(unicodedata.category(c) == 'Mn' for c in text[x + 1:e])):
+            out.append((k, x))
     return out

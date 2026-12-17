@@ -1664,5 +1664,9 @@
   "exNameDate": "Include date",
   "waslArrows": "Connection arrows",
   "waslArrowsSub": "From the last letter read to the next, past a silent ٱ",
-  "waslNotHere": "Not on this muṣḥaf, as its words are pictures. The Reader and the generated muṣḥafs show them."
+  "waslNotHere": "Not on this muṣḥaf, as its words are pictures. The Reader and the generated muṣḥafs show them.",
+  "waslBetween": "Between words",
+  "waslAll": "All",
+  "waslVowels": "Starting vowel on ٱ",
+  "waslVowelsSub": "How to begin on it: at an āyah’s start, or after a stop"
 }

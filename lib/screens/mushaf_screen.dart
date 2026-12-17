@@ -83,6 +83,7 @@ import 'shell/sections.dart' show openSection;
 import 'shell/app_shell.dart';
 import '../ui/overlay_screen.dart';
 import '../ui/wasl_arrow.dart';
+import '../ui/wasl_controls.dart';
 import '../core/voice_search.dart';
 
 import 'follow/follow_ui.dart';
@@ -3012,7 +3013,9 @@ class _MushafPageScreenState extends State<MushafPageScreen>
     final focusAlso = onPage ? [for (final w in _focusAlso) w.key] : const <int>[];
     final hideFrom = _memo?.hideFromOn(page) ?? -1;
     final tajwid = s.mushafTajwid ? tajwidColorsForDark(paper.dark) : null;
-    final wasl = s.waslArrows && canShowWasl(_script) ? waslLook(paper.acc, dark: paper.dark) : null;
+    final wasl = canShowWasl(_script)
+        ? waslLook(paper.acc, dark: paper.dark, level: s.waslLevel, vowels: s.waslVowels)
+        : null;
     // The spine's shade: the desktop's own spread; the Hifẓ home's pages lie
     // flat, a line between them.
     final shade = !widget.home && s.useGradients;
@@ -4914,11 +4917,9 @@ class _MushafSettingsSheet extends StatelessWidget {
               QRow(
                 title: context.l10n.waslArrows,
                 subtitle: context.l10n.waslArrowsSub,
-                control: QSwitch(
-                  value: s.waslArrows,
-                  onChanged: (v) => s.update(() => s.waslArrows = v),
-                ),
+                control: WaslLevelPicker(s),
               ),
+            if (canShowWasl(script)) StartVowelRow(s),
             // A print whose pages are whole (Indo-Pak): with their border
             // and margins, or the text alone, filling the room.
             if (hasPrintMargins(script))
@@ -5129,7 +5130,8 @@ class MushafPagePreview extends StatelessWidget {
               handlers: MushafTapHandlers(),
               tajwid:
                   s.mushafTajwid ? tajwidColorsForDark(paper.dark) : null,
-              wasl: s.waslArrows ? waslLook(paper.acc, dark: paper.dark) : null,
+              wasl: waslLook(paper.acc,
+                  dark: paper.dark, level: s.waslLevel, vowels: s.waslVowels),
             ),
           ),
         ),
@@ -6153,7 +6155,8 @@ Widget mushafPageForPrint({
   OriginalAtlas? original,
   bool classicCircle = false,
   bool tajwid = false,
-  bool wasl = false,
+  int waslLevel = 0,
+  bool waslVowels = false,
   bool margins = false,
 }) => _MushafPageView(
   page: page,
@@ -6173,5 +6176,5 @@ Widget mushafPageForPrint({
   classicCircle: classicCircle,
   margins: margins,
   tajwid: tajwid ? tajwidColorsForDark(paper.dark) : null,
-  wasl: wasl ? waslLook(paper.acc, dark: paper.dark) : null,
+  wasl: waslLook(paper.acc, dark: paper.dark, level: waslLevel, vowels: waslVowels),
 );

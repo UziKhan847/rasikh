@@ -8,18 +8,23 @@ import 'package:flutter/widgets.dart';
 import '../../core/fluency/fluency_store.dart' show FluencyVisual;
 import '../../core/marks/marks_model.dart';
 import '../../core/tap_longpress.dart';
+import '../../data/wasl.dart' show StartVowel;
 import '../../ui/fluency_style.dart';
 import '../../ui/mark_style.dart';
 import '../../ui/wasl_arrow.dart';
 
-/// The connection arrows over an āyah's text: each from the letter at [0, 1)
-/// of its word to that at [2, 3) of the next, characters of the words.
+/// The connection arrows over an āyah's text, and the vowels to begin with:
+/// characters of its words.
 class AyahWasl {
-  /// (word, letter start, its signs' end, the next word's letter, its end)
-  final List<(int, int, int, int, int)> joins;
+  /// (word, letter start, its signs' end, the word reached (the next, or the
+  /// same), its letter, its end)
+  final List<(int, int, int, int, int, int)> joins;
+
+  /// (word, its alif's start, its end, the vowel)
+  final List<(int, int, int, StartVowel)> starts;
   final Color color;
   final double fontSize;
-  const AyahWasl(this.joins, this.color, this.fontSize);
+  const AyahWasl(this.joins, this.color, this.fontSize, {this.starts = const []});
 }
 
 /// An āyah's words as ONE paragraph, shaped once: the word being recited
@@ -194,6 +199,7 @@ class RenderAyahText extends RenderBox
         ],
     ];
     _arcs = _w.wasl == null ? const [] : _waslArcs(_w.wasl!);
+    _vowels = _w.wasl == null ? const [] : _startVowels(_w.wasl!);
   }
 
   List<WaslArc> _arcs = const [];
@@ -201,6 +207,28 @@ class RenderAyahText extends RenderBox
   /// The connection arrows, as drawn (tests).
   @visibleForTesting
   List<WaslArc> get debugArcs => _arcs;
+
+  /// How many there should be (tests).
+  @visibleForTesting
+  int get debugJoins => _w.wasl?.joins.length ?? 0;
+
+  List<(Offset, StartVowel)> _vowels = const [];
+
+  /// The vowels to begin with, as drawn (tests).
+  @visibleForTesting
+  List<(Offset, StartVowel)> get debugVowels => _vowels;
+
+  List<(Offset, StartVowel)> _startVowels(AyahWasl wasl) {
+    if (wasl.starts.isEmpty) return const [];
+    final fs = wasl.fontSize, lines = _tp.computeLineMetrics();
+    return [
+      for (final (w, a, b, v) in wasl.starts)
+        if (w < _ranges.length)
+          if (_underLetter(w, a, b, lines, fs, last: false) case (final at, final line))
+            // Over the alif and the waṣl's sign on it, or under it.
+            (Offset(at.dx, lines[line].baseline + fs * (v == StartVowel.kasra ? .2 : -1.12)), v),
+    ];
+  }
 
   // How far letters and their signs reach below the line, in em: running
   // text tells only its letters' widths.
@@ -211,7 +239,11 @@ class RenderAyahText extends RenderBox
   (Offset, int)? _underLetter(int w, int a, int b, List<LineMetrics> lines, double fs,
       {required bool last}) {
     final at = _ranges[w].$1;
-    final boxes = _tp.getBoxesForSelection(TextSelection(baseOffset: at + a, extentOffset: at + b));
+    var boxes = _tp.getBoxesForSelection(TextSelection(baseOffset: at + a, extentOffset: at + b));
+    // (No box for a letter without all that's on it: هِۗ with its stop's sign.)
+    for (var e = at + b + 1; boxes.isEmpty && e <= _ranges[w].$2; e++) {
+      boxes = _tp.getBoxesForSelection(TextSelection(baseOffset: at + a, extentOffset: e));
+    }
     if (boxes.isEmpty) return null;
     final r = boxes.first.toRect();
     final text = _tp.plainText.substring(at + a, at + b);
@@ -229,12 +261,17 @@ class RenderAyahText extends RenderBox
     final fs = wasl.fontSize;
     final lines = _tp.computeLineMetrics();
     final out = <WaslArc>[];
-    for (final (w, a, b, c, d) in wasl.joins) {
-      if (w + 1 >= _ranges.length) continue;
+    for (final (w, a, b, w2, c, d) in wasl.joins) {
+      if (w2 >= _ranges.length) continue;
       final end = _ranges[w].$2 - _ranges[w].$1;
       final from = _underLetter(w, a, b, lines, fs, last: b >= end);
-      final to = _underLetter(w + 1, c, d, lines, fs, last: false);
+      var to = _underLetter(w2, c, d, lines, fs, last: false);
       if (from == null || to == null) continue;
+      // Below the kasrah to begin with, where that's shown too.
+      if (w2 != w && wasl.starts.any((s) => s.$1 == w2 && s.$4 == StartVowel.kasra)) {
+        final (at, line) = to;
+        to = (Offset(at.dx, math.max(at.dy, lines[line].baseline + fs * .42)), line);
+      }
       double low(Offset p, int line) =>
           math.max(p.dy + fs * .12, lines[line].baseline + fs * .55);
       if (from.$2 == to.$2) {
@@ -278,6 +315,9 @@ class RenderAyahText extends RenderBox
     if (_w.wasl case final wasl?) {
       for (final a in _arcs) {
         paintWaslArc(canvas, o, a, wasl.color, wasl.fontSize);
+      }
+      for (final (at, v) in _vowels) {
+        paintStartVowel(canvas, o + at, v, wasl.color, wasl.fontSize);
       }
     }
     if (child case final c?) context.paintChild(c, o + _childAt);

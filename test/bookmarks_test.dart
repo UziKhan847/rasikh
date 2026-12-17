@@ -257,7 +257,7 @@ void main() {
       expect(s.mushafTajwid, !was);
       await tester.tap(find.byKey(wasl));
       await settle(tester);
-      expect(s.waslArrows, isTrue);
+      expect(s.waslLevel, 1);
       if (dir != null) {
         await tester.runAsync(() async {
           final layer = tester.binding.renderViews.first.debugLayer! as OffsetLayer;

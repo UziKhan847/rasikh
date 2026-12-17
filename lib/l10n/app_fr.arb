@@ -1126,5 +1126,9 @@
   "exNameDate": "Inclure la date",
   "waslArrows": "Flèches de liaison",
   "waslArrowsSub": "De la dernière lettre prononcée à la suivante, par-dessus un ٱ muet",
-  "waslNotHere": "Pas sur ce muṣḥaf, dont les mots sont des images. Le Lecteur et les muṣḥafs générés les affichent."
+  "waslNotHere": "Pas sur ce muṣḥaf, dont les mots sont des images. Le Lecteur et les muṣḥafs générés les affichent.",
+  "waslBetween": "Entre les mots",
+  "waslAll": "Toutes",
+  "waslVowels": "Voyelle de départ sur ٱ",
+  "waslVowelsSub": "Comment commencer par elle : au début d’une āyah ou après un arrêt"
 }

@@ -1126,5 +1126,9 @@
   "exNameDate": "Incluir la fecha",
   "waslArrows": "Flechas de enlace",
   "waslArrowsSub": "De la última letra pronunciada a la siguiente, saltando una ٱ muda",
-  "waslNotHere": "No en este muṣḥaf, cuyas palabras son imágenes. El Lector y los muṣḥafs generados las muestran."
+  "waslNotHere": "No en este muṣḥaf, cuyas palabras son imágenes. El Lector y los muṣḥafs generados las muestran.",
+  "waslBetween": "Entre palabras",
+  "waslAll": "Todas",
+  "waslVowels": "Vocal inicial en ٱ",
+  "waslVowelsSub": "Cómo empezar por ella: al inicio de una āyah o tras una pausa"
 }

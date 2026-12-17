@@ -124,7 +124,7 @@ void main() {
       expect(s.tajwidColors, !was);
       await t.tap(find.byKey(wasl));
       await settle(t);
-      expect(s.waslArrows, isTrue);
+      expect(s.waslLevel, 1);
       await picture(t, name);
       await t.tap(find.text('Aa'));
       await settle(t);

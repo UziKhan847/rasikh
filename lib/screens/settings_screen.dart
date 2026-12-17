@@ -35,6 +35,7 @@ import 'onboarding_screen.dart';
 import 'account_menu.dart';
 import '../core/profiles.dart';
 import '../ui/overlay_screen.dart';
+import '../ui/wasl_controls.dart';
 
 /// Settings: books, appearance, the muṣḥaf, the Reader, recitation and
 /// listening, downloads and storage, reminders, the app itself, your data,
@@ -461,11 +462,9 @@ class _Mushaf extends StatelessWidget {
             key: const ValueKey('settings-wasl'),
             title: l.waslArrows,
             subtitle: canShowWasl(script) ? l.waslArrowsSub : l.waslNotHere,
-            control: QSwitch(
-              value: s.waslArrows,
-              onChanged: (v) => s.update(() => s.waslArrows = v),
-            ),
+            control: WaslLevelPicker(s),
           ),
+          StartVowelRow(s),
           if (hasPrintMargins(script))
             QRow(
               title: l.printMargins,

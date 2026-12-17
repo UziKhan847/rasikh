@@ -258,7 +258,7 @@ class MushafLineSpec {
         '${plain ? 'p' : '${accent.toARGB32()}|${strongBg.toARGB32()}|'
                   '${verseBg.toARGB32()}|${identityHashCode(markPal)}|$variant'}'
         '${tajwid == null ? '' : '|tj${identityHashCode(tajwid)}'}'
-        '${wasl == null ? '' : '|w${wasl.arrow.toARGB32()}/${wasl.silent.toARGB32()}'}'
+        '${wasl == null ? '' : '|w${wasl.arrow.toARGB32()}/${wasl.silent.toARGB32()}/${wasl.level}${wasl.vowels}'}'
         '${ornament == null ? '' : '|o$markerArt${ornament.toARGB32()}/$markerScale/$markerDy'}'
         '${ornament == null || ornamentFill == null ? '' : '/${ornamentFill.toARGB32()}'}'
         // Atlas or text: the line redraws when the atlas arrives.
@@ -698,6 +698,9 @@ class AtlasLine implements MushafLineLayout {
   /// The connection arrows, from the line's left edge and its baseline.
   final List<WaslArc> wasl;
 
+  /// The vowels to begin with, from there too: each one's middle.
+  final List<(Offset, StartVowel)> startVowels;
+
   /// Each token's colour as drawn (tests).
   @visibleForTesting
   final List<Color> tokenColors;
@@ -724,6 +727,7 @@ class AtlasLine implements MushafLineLayout {
     this.glyphColors, [
     this.focusBoxes = const [],
     this.wasl = const [],
+    this.startVowels = const [],
   ]);
 
   int get tier => geometry.tier;
@@ -788,7 +792,7 @@ AtlasLine buildAtlasLine(MushafLineSpec s, MushafAtlas atlas, int tier) {
   }
   // Each sprite's colour: its token's ink, a tajwīd rule's on its letters,
   // nothing (transparent) for a hidden word.
-  final (arcs, silent) = _waslOf(s, atlas, geo, k);
+  final (arcs, silent, vowels) = _waslOf(s, atlas, geo, k);
   int colourOf(int i, int glyph) {
     if (hidden[i]) return 0;
     var argb = base[i];
@@ -856,15 +860,18 @@ AtlasLine buildAtlasLine(MushafLineSpec s, MushafAtlas atlas, int tier) {
     glyphColors,
     focused,
     arcs,
+    vowels,
   );
 }
 
 /// The connection arrows of [s]'s line (pixels, from its left edge and
-/// baseline), and the glyphs they pass over: token << 8 | glyph.
-(List<WaslArc>, Set<int>) _waslOf(
+/// baseline), the glyphs they pass over (token << 8 | glyph), and the vowels
+/// its words may be begun with.
+(List<WaslArc>, Set<int>, List<(Offset, StartVowel)>) _waslOf(
     MushafLineSpec s, MushafAtlas atlas, AtlasGeometry geo, double k) {
   final joins = atlas.wasl;
-  if (s.wasl == null || joins == null) return (const [], const {});
+  final look = s.wasl;
+  if (look == null || joins == null) return (const [], const {}, const []);
   final n = s.line.words.length, t0 = s.line.firstTok;
   final t = atlas.tiers[geo.tier];
   final scale = atlas.upem / t.em;
@@ -894,6 +901,18 @@ AtlasLine buildAtlasLine(MushafLineSpec s, MushafAtlas atlas, int tier) {
     return y;
   }
 
+  /// The highest ink of token [i] between [x0] and [x1].
+  double top(int i, double x0, double x1) {
+    final w = atlas.tokenWord[t0 + i];
+    var y = 0.0;
+    for (var g = 0; g < atlas.wordGlyphStart[w + 1] - atlas.wordGlyphStart[w]; g++) {
+      final (l, r, b) = ink(i, g);
+      final id = atlas.glyphId[atlas.wordGlyphStart[w] + g] & MushafAtlas.glyphMask;
+      y = r > x0 && l < x1 ? math.min(y, b - t.h[id] * scale * sqY * k) : y;
+    }
+    return y;
+  }
+
   /// Under glyph [g] of token [i], and whatever sign stands below it.
   Offset under(int i, int g) {
     final (l, r, _) = ink(i, g);
@@ -901,16 +920,31 @@ AtlasLine buildAtlasLine(MushafLineSpec s, MushafAtlas atlas, int tier) {
     return Offset(x, bottom(i, x - reach, x + reach) + fs * .09);
   }
 
+  /// The two ends at least a visible arrow apart (بِسۡمِ ٱللَّهِ on page 1: the
+  /// mīm reaches under the lām).
+  (Offset, Offset) apart(Offset from, Offset to) {
+    final short = fs * .35 - (from.dx - to.dx);
+    return short <= 0 ? (from, to) : (from.translate(short / 2, 0), to.translate(-short / 2, 0));
+  }
+
   final arcs = <WaslArc>[], silent = <int>{};
   // (From the word before the line's first, which may join onto it.)
-  for (var i = -1; i < n; i++) {
+  for (var i = -1; i < n && look.level > 0; i++) {
     final tok = t0 + i;
     final j = tok < 0 ? -1 : joins.leaving(tok);
     if (j < 0) continue;
     // Either word hidden (memorize): nothing to give away.
     if (s.hideFrom >= 0 && tok + 1 >= s.hideFrom) continue;
-    final from = i < 0 ? null : under(i, joins.src[j]);
-    final to = i + 1 >= n ? null : under(i + 1, joins.dst[j]);
+    var from = i < 0 ? null : under(i, joins.src[j]);
+    var to = i + 1 >= n ? null : under(i + 1, joins.dst[j]);
+    if (from != null && to != null) (from, to) = apart(from, to);
+    // Below the kasrah to begin with, where that's shown too.
+    if (to != null && look.vowels) {
+      if (joins.starts[tok + 1] case (final g, StartVowel.kasra)) {
+        final y = ink(i + 1, g).$3 + fs * .26;
+        to = Offset(to.dx, math.max(to.dy, y));
+      }
+    }
     if (i >= 0) silent.addAll(joins.silent(j, next: false).map((g) => i << 8 | g));
     if (i + 1 < n) silent.addAll(joins.silent(j, next: true).map((g) => i + 1 << 8 | g));
     final width = geo.width * k, edge = from == null ? width + fs * .2 : -fs * .2;
@@ -922,7 +956,30 @@ AtlasLine buildAtlasLine(MushafLineSpec s, MushafAtlas atlas, int tier) {
     final most = math.max(fs * .72, math.max(from?.dy ?? 0, to?.dy ?? 0) + fs * .06);
     arcs.add(WaslArc(from, to, low: math.min(low, most), edge: edge));
   }
-  return (arcs, silent);
+  bool hidden(int i) => s.hideFrom >= 0 && t0 + i >= s.hideFrom;
+  if (joins.inner case final inner? when look.level > 1) {
+    for (var i = 0; i < n; i++) {
+      final j = inner.leaving(t0 + i);
+      if (j < 0 || hidden(i)) continue;
+      final (from, to) = apart(under(i, inner.src[j]), under(i, inner.dst[j]));
+      silent.addAll(inner.silent(j, next: false).map((g) => i << 8 | g));
+      final low = math.max(math.max(from.dy, to.dy) + fs * .14, bottom(i, to.dx, from.dx) + fs * .08);
+      final most = math.max(fs * .72, math.max(from.dy, to.dy) + fs * .06);
+      arcs.add(WaslArc(from, to, low: math.min(low, most)));
+    }
+  }
+  final vowels = <(Offset, StartVowel)>[];
+  if (look.vowels) {
+    for (var i = 0; i < n; i++) {
+      final at = joins.starts[t0 + i];
+      if (at == null || hidden(i)) continue;
+      final (g, v) = at;
+      final (l, r, b) = ink(i, g);
+      final x = (l + r) / 2;
+      vowels.add((Offset(x, v == StartVowel.kasra ? b + fs * .14 : top(i, l, r) - fs * .16), v));
+    }
+  }
+  return (arcs, silent, vowels);
 }
 
 /// Whether [token] holds characters that bidi treats as numbers — the āyah
@@ -1775,6 +1832,10 @@ void paintAtlasLine(Canvas canvas, Offset o, AtlasLine l, MushafAtlas atlas,
   canvas.restore();
   for (final a in l.wasl) {
     paintWaslArc(canvas, o.translate(0, l.baseline), a, spec.wasl!.arrow, spec.fontSize);
+  }
+  for (final (at, v) in l.startVowels) {
+    paintStartVowel(
+        canvas, o.translate(0, l.baseline) + at, v, spec.wasl!.arrow, spec.fontSize);
   }
   paintLineMarks(canvas, o, l, spec);
   paintLineFocus(canvas, o, l, spec);

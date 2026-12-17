@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 
 import '../ui/tajwid_colors.dart';
 import '../ui/wasl_arrow.dart';
+import '../ui/wasl_controls.dart';
 import '../core/audio.dart';
 import '../core/follow/follow_session.dart';
 import '../core/marks/qc_words.dart' show qcWordOf;
@@ -203,7 +204,7 @@ class _SurahReaderScreenState extends State<SurahReaderScreen>
   List<TajwidAyah>? tajwid; // char spans for the loaded tajwid script
   String _tajwidScript = ''; // which script the spans were built for
   bool _tajwidLoading = false; // guards the build()-triggered fetch below
-  List<List<int>>? _wasl; // this sūrah's joins (see ReaderWasl), by āyah
+  List<AyahJoins>? _wasl; // this sūrah's joins (see ReaderWasl), by āyah
   String _waslScript = '', _waslLoading = '';
 
   Future<void> _loadWasl(String script) async {
@@ -1110,7 +1111,7 @@ class _SurahReaderScreenState extends State<SurahReaderScreen>
         }
       });
     }
-    if (s.waslArrows && words != null && _waslLoading != s.quranScript) {
+    if ((s.waslLevel > 0 || s.waslVowels) && words != null && _waslLoading != s.quranScript) {
       _loadWasl(s.quranScript);
     }
     final p = pal(context);
@@ -1381,7 +1382,12 @@ class _SurahReaderScreenState extends State<SurahReaderScreen>
               active: s.tajwidColors,
               onTap: _toggleTajwid),
           gap,
-          if (!grid) ...[_waslButton(context, s), gap],
+          if (!grid) ...[
+            _waslButton(context, s),
+            gap,
+            _startVowelButton(context, s),
+            gap,
+          ],
           _downloadButton(context),
           if (_penInHeader) ...[
             gap,
@@ -1457,10 +1463,11 @@ class _SurahReaderScreenState extends State<SurahReaderScreen>
         HeaderChip(
           key: const ValueKey('wasl-chip'),
           icon: AppIcons.link,
-          drawn: (c) => CustomPaint(size: const Size.square(13), painter: WaslIconPainter(c)),
+          drawn: (c) => CustomPaint(
+              size: const Size.square(13), painter: WaslIconPainter(c, level: s.waslLevel)),
           tooltip: context.l10n.waslArrows,
-          on: s.waslArrows,
-          onTap: (_) => s.update(() => s.waslArrows = !s.waslArrows),
+          on: s.waslLevel > 0,
+          onTap: (_) => nextWaslLevel(context, s),
           track: p.track,
           onTrack: onTrack,
           ink: p.ink,
@@ -1945,15 +1952,33 @@ class _SurahReaderScreenState extends State<SurahReaderScreen>
           icon: AppIcons.link, // (drawn over: two letters and their arrow)
           iconSize: 0,
           tooltip: context.l10n.waslArrows,
-          active: s.waslArrows,
-          onTap: () => s.update(() => s.waslArrows = !s.waslArrows)),
+          active: s.waslLevel > 0,
+          onTap: () => nextWaslLevel(context, s)),
       IgnorePointer(
         child: CustomPaint(
             size: const Size.square(22),
-            painter: WaslIconPainter(s.waslArrows ? Colors.white : p.ink2)),
+            painter: WaslIconPainter(s.waslLevel > 0 ? Colors.white : p.ink2, level: s.waslLevel)),
       ),
     ]);
   }
+
+  /// The vowel to begin with on a ٱ, on and off.
+  Widget _startVowelButton(BuildContext context, AppSettings s, {double size = 40}) =>
+      Stack(alignment: Alignment.center, children: [
+        QIconButton(
+            key: const ValueKey('start-vowel-button'),
+            size: size,
+            icon: AppIcons.link, // (drawn over: an alif and its kasrah)
+            iconSize: 0,
+            tooltip: context.l10n.waslVowels,
+            active: s.waslVowels,
+            onTap: () => s.update(() => s.waslVowels = !s.waslVowels)),
+        IgnorePointer(
+          child: CustomPaint(
+              size: const Size.square(22),
+              painter: StartVowelIconPainter(s.waslVowels ? Colors.white : pal(context).ink2)),
+        ),
+      ]);
 
   Widget _sizeStepper(BuildContext context, AppSettings s, double px, double h) =>
       QStepper(
@@ -2016,6 +2041,7 @@ class _SurahReaderScreenState extends State<SurahReaderScreen>
               _penButton(context, size: 44),
           ],
           if (!grid && !_togglesUp(s)) _waslButton(context, s, size: 44),
+          if (!grid) _startVowelButton(context, s, size: 44),
           // In the Reader, the ⋯ starts a download; here it shows it going.
           if (widget.link == null || downloading) _downloadButton(context, size: 44),
           if (widget.link != null) _hideButton(context, s, size: 44),
@@ -2380,10 +2406,14 @@ class _SurahReaderScreenState extends State<SurahReaderScreen>
     final qs = quranStyle(context);
     final tjColors = tj == null ? null : tajwidColorsFor(p);
     final strip = s.stripTashkil;
-    final joins = s.waslArrows && _waslScript == s.quranScript ? _wasl![i] : null;
-    final (arcs, silent) = joins == null ? (null, null) : _waslIn(i, joins, strip);
+    final level = s.waslLevel;
+    final joins = (level > 0 || s.waslVowels) && _waslScript == s.quranScript ? _wasl![i] : null;
+    final (arcs, silent) = joins == null
+        ? (null, null)
+        : _waslIn(i, level > 0 ? joins.joins : const [], level > 1 ? joins.inner : const [], strip);
+    final starts = joins == null || !s.waslVowels ? null : _startsIn(i, joins.starts, strip);
     final textKey = '${s.quranScript}|${qs.fontFamily}|${qs.fontSize}|${qs.color}|'
-        '$strip|${tj != null}|${joins != null}|${s.appTheme}|${tokens.length}';
+        '$strip|${tj != null}|${joins == null ? '' : '$level${s.waslVowels}'}|${s.appTheme}|${tokens.length}';
     // The spans as they were while the look is the same (a word tick, a
     // mark): built again only for new text, a new font or colours.
     final cacheKey = '$textKey|${identityHashCode(tj)}|${identityHashCode(tokens)}';
@@ -2400,7 +2430,7 @@ class _SurahReaderScreenState extends State<SurahReaderScreen>
         for (var w = 0; w < tokens.length; w++)
           tj != null && !strip || joins != null
               ? _tajwidWordSpan(i, w, tokens[w], strip ? null : tj, qs, tjColors ?? const [],
-                  silent: silent?[w], strip: strip)
+                  silent: silent?[w] ?? const [], strip: strip)
               : TextSpan(text: strip ? stripTashkil(tokens[w]) : tokens[w], style: qs),
       ];
       _spanCache[i] = (cacheKey, spans);
@@ -2420,7 +2450,7 @@ class _SurahReaderScreenState extends State<SurahReaderScreen>
         for (var w = 0; w < tokens.length; w++) _fluencyOf(_fluencyMarks, s.quranScript, i, w)
       ],
       fluencyColor: fluencyColor(dark: p.isDark),
-      wasl: arcs == null ? null : AyahWasl(arcs, p.acc, qs.fontSize!),
+      wasl: arcs == null ? null : AyahWasl(arcs, p.acc, qs.fontSize!, starts: starts ?? const []),
       onTap: (w) {
         if (_marksTool) {
           _markCardWord(i, w);
@@ -2595,21 +2625,41 @@ class _SurahReaderScreenState extends State<SurahReaderScreen>
   static final _sign = RegExp(r'[\u0615\u0617\u06D6-\u06DC\u06DE\u06E9\u08D3-\u08D8\u08DA-\u08E2\u200F ]');
   static final _mark = RegExp(r'[\u034F\u064B-\u065F\u0670\u06D6-\u06ED\u08D3-\u08FF\u200C-\u200F]');
 
-  /// Āyah [i]'s connection arrows ([joins], in its text), and the characters
-  /// of each word that they pass over — in the words as shown: without their
-  /// signs when [strip].
-  (List<(int, int, int, int, int)>, Map<int, (int, int)>) _waslIn(
-      int i, List<int> joins, bool strip) {
+  /// The words of āyah [i] that may be begun on at a waṣl ([starts], in its
+  /// text): each alif, in the word as shown, and the vowel.
+  List<(int, int, int, StartVowel)> _startsIn(int i, List<int> starts, bool strip) {
     final raw = ayahs![i];
     final ranges = _wordRanges(raw);
-    final arcs = <(int, int, int, int, int)>[];
-    final silent = <int, (int, int)>{};
-    for (var k = 0; k + 2 < joins.length; k += 3) {
-      final src = joins[k], end = joins[k + 1], dst = joins[k + 2];
+    return [
+      for (var k = 0; k + 1 < starts.length; k += 2)
+        if (ranges.indexWhere((r) => starts[k] >= r.$1 && starts[k] < r.$2) case final w when w >= 0)
+          () {
+            final before = raw.substring(ranges[w].$1, starts[k]);
+            final at = strip ? stripTashkil(before).length : before.length;
+            return (w, at, at + 1, StartVowel.values[starts[k + 1]]);
+          }(),
+    ];
+  }
+
+  /// Āyah [i]'s connection arrows ([joins], in its text; [inner], within its
+  /// words), and the characters of each word that they pass over — in the
+  /// words as shown: without their signs when [strip].
+  (List<(int, int, int, int, int, int)>, Map<int, List<(int, int)>>) _waslIn(
+      int i, List<int> joins, List<int> inner, bool strip) {
+    final raw = ayahs![i];
+    final ranges = _wordRanges(raw);
+    final arcs = <(int, int, int, int, int, int)>[];
+    final silent = <int, List<(int, int)>>{};
+    void pass(int w, int from, int to) => (silent[w] ??= []).add((from, to));
+    for (var n = 0; n + 2 < joins.length + inner.length; n += 3) {
+      final within = n >= joins.length;
+      final from = within ? inner : joins, k = within ? n - joins.length : n;
+      final src = from[k], end = from[k + 1], dst = from[k + 2];
       final w = ranges.indexWhere((r) => src >= r.$1 && src < r.$2);
-      if (w < 0 || w + 1 >= ranges.length) continue;
+      final w2 = within ? w : w + 1;
+      if (w < 0 || w2 >= ranges.length) continue;
       final (a0, b0) = ranges[w];
-      final (a1, b1) = ranges[w + 1];
+      final (a1, b1) = ranges[w2];
       int shown(int from, int at) =>
           strip ? stripTashkil(raw.substring(from, at)).length : at - from;
       // The letters' own signs, without a stop's.
@@ -2626,19 +2676,23 @@ class _SurahReaderScreenState extends State<SurahReaderScreen>
       var s0 = shown(a0, src);
       final s1 = shown(a0, own(src, end));
       if (s1 <= s0) s0 = math.max(0, s1 - 1);
-      arcs.add((w, s0, math.max(s1, s0 + 1), shown(a1, dst), math.max(shown(a1, own(dst, b1)), shown(a1, dst) + 1)));
+      arcs.add((w, s0, math.max(s1, s0 + 1), w2, shown(a1, dst), math.max(shown(a1, own(dst, b1)), shown(a1, dst) + 1)));
+      if (within) {
+        if (end < dst) pass(w, shown(a0, end), shown(a0, dst));
+        continue;
+      }
       // Dropped at the word's end: up to a stop's sign.
       var e = end;
       while (e < b0 && !_sign.hasMatch(raw[e])) {
         e++;
       }
-      if (e > end) silent[w] = (shown(a0, end), shown(a0, e));
+      if (e > end) pass(w, shown(a0, end), shown(a0, e));
       // The alif (past a ۞), and a lām read as the letter after it. An
       // Indo-Pak alif that bears a tanwīn's nūn is read for it.
       var a = raw.indexOf(RegExp('[ٱا]'), a1);
       final next = own(a, dst);
       if (raw.substring(a, next).contains('\u06e8')) a = next;
-      if (a < dst) silent[w + 1] = (shown(a1, a), shown(a1, dst));
+      if (a < dst) pass(w + 1, shown(a1, a), shown(a1, dst));
     }
     return (arcs, silent);
   }
@@ -2648,7 +2702,7 @@ class _SurahReaderScreenState extends State<SurahReaderScreen>
   /// the word without its signs.
   InlineSpan _tajwidWordSpan(int ayahIdx, int w, String displayText,
       TajwidAyah? tj, TextStyle qs, List<Color> colors,
-      {GestureRecognizer? recognizer, (int, int)? silent, bool strip = false}) {
+      {GestureRecognizer? recognizer, List<(int, int)> silent = const [], bool strip = false}) {
     final raw = ayahs![ayahIdx];
     final ranges = _wordRanges(raw);
     if (w >= ranges.length) {
@@ -2659,15 +2713,17 @@ class _SurahReaderScreenState extends State<SurahReaderScreen>
     for (final sp in tj?.spans ?? const <List<int>>[]) {
       final a = sp[0].clamp(wa, wb) - wa, b = sp[1].clamp(wa, wb) - wa;
       if (b <= a) continue;
-      if (silent != null && a < silent.$2 && b > silent.$1) {
-        // What's left of it beside the silent letters.
-        if (a < silent.$1) cuts.add((a, silent.$1, sp[2]));
-        if (b > silent.$2) cuts.add((silent.$2, b, sp[2]));
-        continue;
+      // What's left of it beside the silent letters.
+      var left = [(a, b)];
+      for (final (x, y) in silent) {
+        left = [
+          for (final (c, d) in left)
+            if (c < y && d > x) ...[if (c < x) (c, x), if (d > y) (y, d)] else (c, d),
+        ];
       }
-      cuts.add((a, b, sp[2]));
+      cuts.addAll(left.map((c) => (c.$1, c.$2, sp[2])));
     }
-    if (silent != null) cuts.add((silent.$1, silent.$2, -1));
+    cuts.addAll(silent.map((c) => (c.$1, c.$2, -1)));
     cuts.sort((x, y) => x.$1.compareTo(y.$1));
     final word = strip ? stripTashkil(raw.substring(wa, wb)) : raw.substring(wa, wb);
     final children = <TextSpan>[];
@@ -3745,10 +3801,9 @@ class _ReaderSettingsSheet extends StatelessWidget {
               key: const ValueKey('reader-wasl'),
               title: context.l10n.waslArrows,
               subtitle: context.l10n.waslArrowsSub,
-              control: QSwitch(
-                  value: s.waslArrows,
-                  onChanged: (v) => s.update(() => s.waslArrows = v)),
+              control: WaslLevelPicker(s),
             ),
+          if (!s.wordByWord) StartVowelRow(s),
         ]),
         QSectionLabel(context.l10n.layout),
         QGroup(children: [

@@ -48,11 +48,18 @@ class Letters:
                   for i in reversed(buf.glyph_infos)]  # reading order
         ours = [(self.sprites[g].get('glyphId'), self.sprites[g].get('glyphName')) for g in glyphs]
         out = [None] * len(ours)
-        sm = difflib.SequenceMatcher(None, [base(n) for _, n in ours],
+        # A letter's middle or final form can't begin a word: one written first
+        # (بِٱلۡبَٰطِلِ's second bāʾ) is out of its order, and found below.
+        early = bool(ours) and len(ours) > 1 and bool(re.search(r'\.(medi|fina)\b', ours[0][1] or ''))
+        sm = difflib.SequenceMatcher(None, [None if early and k == 0 else base(n) for k, (_, n) in enumerate(ours)],
                                      [base(n) for _, n, _ in shaped], autojunk=False)
         for a, b, size in sm.get_matching_blocks():
             for k in range(size):
                 out[a + k] = shaped[b + k][2]
+        if early:
+            took = {b + k for _, b, size in sm.get_matching_blocks() for k in range(size)}
+            out[0] = next((shaped[j][2] for j in range(len(shaped))
+                           if j not in took and base(shaped[j][1]) == base(ours[0][1])), None)
         # Marks in another order than the font's: the same sign, left over.
         left = [j for j in range(len(shaped)) if shaped[j][2] not in out]
         for k in range(len(out)):
