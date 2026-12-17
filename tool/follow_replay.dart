@@ -17,7 +17,18 @@ import 'dart:typed_data';
 
 import 'package:rasikh/core/follow/follow_worker.dart';
 
-Future<void> main(List<String> args) async {
+//
+// --portion=36:31:2-36:31:5 (or 36:31, or 36:31:2): only that is listened
+// for, and each time it's said is counted; --words prints no transcripts;
+// --fast=4 feeds it that many times faster.
+Future<void> main(List<String> all) async {
+  final args = [for (final a in all) if (!a.startsWith('--')) a];
+  String? option(String n) =>
+      [for (final a in all) if (a.startsWith('--$n')) a.split('=').last].firstOrNull;
+  final portion = option('portion');
+  final quiet = option('words') != null;
+  final fast = double.parse(option('fast') ?? '1');
+  var said = 0;
   if (args.length < 2) {
     stderr.writeln('usage: follow_replay <audio.pcm|.wav> <model dir> [surah:ayah|any] [s:a-s:a]');
     exit(2);
@@ -62,8 +73,10 @@ Future<void> main(List<String> args) async {
         exit(1);
       case FollowHeard(:final text, :final decodeMs, :final seconds):
         passes.add(decodeMs);
-        stdout.writeln('  heard (${seconds.toStringAsFixed(1)} s, $decodeMs ms): $text');
+        if (!quiet) stdout.writeln('  heard (${seconds.toStringAsFixed(1)} s, $decodeMs ms): $text');
       case (String kind, int word):
+        if (kind == 'said') said++;
+        if (quiet) break;
         stdout.writeln('${kind.toUpperCase()} ${word >= 0 ? '${refs[word]} ${words[word]}' : ''}');
     }
   });
@@ -90,13 +103,34 @@ Future<void> main(List<String> args) async {
     final end = firstWordOf['$s:${v + 1}'] ?? firstWordOf['${s + 1}:1'] ?? words.length;
     to.send(FollowSetView(Int32List.fromList([firstWordOf[a]!, end - 1])));
   }
+  if (portion != null) {
+    final ends = portion.split('-');
+    int at(String r, bool last) {
+      final p = r.split(':');
+      final first = firstWordOf['${p[0]}:${p[1]}']!;
+      if (p.length > 2) return first + int.parse(p[2]) - 1;
+      if (!last) return first;
+      var i = first;
+      while (i + 1 < refs.length && refs[i + 1].startsWith('${p[0]}:${p[1]}:')) {
+        i++;
+      }
+      return i;
+    }
+    to.send(FollowSetPortion(at(ends.first, false), at(ends.last, true)));
+  }
   const chunk = 3200; // 100 ms
   for (var i = 0; i < pcm.length; i += chunk) {
     final end = i + chunk < pcm.length ? i + chunk : pcm.length;
     to.send(FollowAudio(TransferableTypedData.fromList([Uint8List.sublistView(pcm, i, end)])));
+    await Future<void>.delayed(Duration(microseconds: 100000 ~/ fast));
+  }
+  // Silence after it.
+  for (var i = 0; i < 15; i++) {
+    to.send(FollowAudio(TransferableTypedData.fromList([Uint8List(chunk)])));
     await Future<void>.delayed(const Duration(milliseconds: 100));
   }
   await Future<void>.delayed(const Duration(seconds: 2));
+  if (portion != null) stdout.writeln('SAID $said');
   passes.sort();
   if (passes.isNotEmpty) {
     stdout.writeln('${passes.length} passes; median ${passes[passes.length ~/ 2]} ms, '

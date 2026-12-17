@@ -392,6 +392,35 @@ class MushafLineSpec {
   bool isFocus(MushafWord wd) =>
       focus >= 0 && inFocus(_wordKey(wd), focus, focusTo, focusAlso);
 
+  /// The line's words in focus, in runs (first, last) of neighbours: a mark
+  /// over several words has one box a line. A ۝ between two of them is in
+  /// the run. Hidden words are in none.
+  List<(int, int)> get focusRuns {
+    if (focus < 0) return const [];
+    return runsOf(line.words.length,
+        focused: (i) => !isHidden(i) && isFocus(line.words[i]),
+        marker: (i) => line.words[i].isMarker);
+  }
+
+  /// The runs of [focused] among [n] neighbours, over a [marker] between
+  /// two of them.
+  static List<(int, int)> runsOf(int n,
+      {required bool Function(int) focused, required bool Function(int) marker}) {
+    final out = <(int, int)>[];
+    for (var i = 0; i < n; i++) {
+      if (!focused(i)) continue;
+      if (out.isNotEmpty) {
+        final (a, b) = out.last;
+        if (b == i - 1 || (b == i - 2 && marker(i - 1))) {
+          out.last = (a, i);
+          continue;
+        }
+      }
+      out.add((i, i));
+    }
+    return out;
+  }
+
   /// 0 plain, 1 the word being recited/played, 2 inside the recited āyah.
   static int tokenState(
     MushafWord wd,
@@ -434,7 +463,7 @@ abstract interface class MushafLineLayout {
   List<(double left, double right)> get boxes;
   List<(double left, double right, MarkVisual v)> get markLines;
 
-  /// The word in focus, outlined (at most one).
+  /// The words in focus, outlined: a box for each run of neighbours.
   List<(double left, double right)> get focusBoxes;
 }
 
@@ -758,9 +787,18 @@ AtlasLine buildAtlasLine(MushafLineSpec s, MushafAtlas atlas, int tier) {
   final boxes = <(double, double)>[];
   final backgrounds = <(double, double, Color)>[];
   final marked = <(double, double, MarkVisual)>[];
-  final focused = <(double, double)>[];
   final tokenColors = <Color>[];
   final hidden = List<bool>.filled(n, false);
+  // The words in focus: one even ground behind each run of them, under the
+  // rest.
+  final runs = s.focusRuns;
+  final focused = [
+    for (final (a, b) in runs)
+      _union([for (var i = a; i <= b; i++) (geo.left[i] * k, geo.right[i] * k)]),
+  ];
+  for (final (left, right) in focused) {
+    backgrounds.add((left, right, s.strongBg));
+  }
   // Each token's ink, and whether tajwīd colours its letters.
   final base = Int32List(n);
   final tajwid = List<bool>.filled(n, false);
@@ -777,12 +815,11 @@ AtlasLine buildAtlasLine(MushafLineSpec s, MushafAtlas atlas, int tier) {
     final mv = s.marks.isEmpty || mp == null
         ? null
         : s.marks[WordRef.fromGlobal(wd.ayah, wd.isMarker ? -1 : wd.wordIdx).key];
-    final f = s.isFocus(wd);
-    if (f) focused.add((left, right));
-    final over = st == 1 || f ? s.strongBg : (st == 2 ? s.verseBg : null);
+    final inRun = runs.any((r) => i >= r.$1 && i <= r.$2);
+    final over = st == 1 ? s.strongBg : (st == 2 ? s.verseBg : null);
     final tint = mv == null || mv.open == null ? null : mp!.tintOf(mv.open!);
     final bg = over ?? tint;
-    if (bg != null) backgrounds.add((left, right, bg));
+    if (bg != null && !inRun) backgrounds.add((left, right, bg));
     if (mv != null && right > left) marked.add((left, right, mv));
     final c = st == 1 ? s.accent : s.ink;
     base[i] = c.toARGB32();
@@ -997,6 +1034,16 @@ bool _numberRun(String token) {
   return false;
 }
 
+/// From the leftmost edge to the rightmost of [boxes] (empty ones aside).
+(double, double) _union(List<(double, double)> boxes) {
+  (double, double)? u;
+  for (final (l, r) in boxes) {
+    if (r <= l) continue;
+    u = u == null ? (l, r) : (l < u.$1 ? l : u.$1, r > u.$2 ? r : u.$2);
+  }
+  return u ?? (0, 0);
+}
+
 LaidLine _shape(MushafLineSpec s) {
   final l = s.line;
   final fs = s.fontSize;
@@ -1027,7 +1074,8 @@ LaidLine _shape(MushafLineSpec s) {
   final spans = <InlineSpan>[];
   final ranges = <(int, int)>[];
   final marked = <(int, MarkVisual)>[];
-  final focusAt = <int>[];
+  final runs = s.focusRuns;
+  bool inRun(int i) => runs.any((r) => i >= r.$1 && i <= r.$2);
   var chars = 0;
   for (var i = 0; i < l.words.length; i++) {
     final wd = l.words[i];
@@ -1040,8 +1088,7 @@ LaidLine _shape(MushafLineSpec s) {
             wd.isMarker ? -1 : wd.wordIdx,
           ).key];
     final hidden = s.isHidden(i);
-    final f = !hidden && s.isFocus(wd);
-    if (f) focusAt.add(i);
+    final f = inRun(i);
     final over = hidden
         ? null
         : (st == 1 || f ? s.strongBg : (st == 2 ? s.verseBg : null));
@@ -1068,7 +1115,12 @@ LaidLine _shape(MushafLineSpec s) {
       final gap = _numberRun(wd.text)
           ? (_numberRun(l.words[i + 1].text) ? '‏ ‏' : '‏ ')
           : (_numberRun(l.words[i + 1].text) ? ' ‏' : ' ');
-      spans.add(TextSpan(text: gap, style: base));
+      // (Inside a focused run, on its ground.)
+      spans.add(TextSpan(
+          text: gap,
+          style: f && runs.any((r) => i >= r.$1 && i < r.$2)
+              ? base.copyWith(backgroundColor: s.strongBg)
+              : base));
       chars += gap.length;
     }
   }
@@ -1123,7 +1175,9 @@ LaidLine _shape(MushafLineSpec s) {
       for (final (i, v) in marked)
         if (boxes[i].$2 > boxes[i].$1) (boxes[i].$1, boxes[i].$2, v),
     ],
-    [for (final i in focusAt) boxes[i]],
+    [
+      for (final (a, b) in runs) _union(boxes.sublist(a, b + 1)),
+    ],
   );
 }
 
@@ -1841,7 +1895,8 @@ void paintAtlasLine(Canvas canvas, Offset o, AtlasLine l, MushafAtlas atlas,
   paintLineFocus(canvas, o, l, spec);
 }
 
-/// The focused word's outline: a rounded box in the accent colour.
+/// The focused words' outline: a rounded box in the accent colour around
+/// each run of them.
 void paintLineFocus(
     Canvas canvas, Offset o, MushafLineLayout l, MushafLineSpec spec) {
   if (l.focusBoxes.isEmpty) return;

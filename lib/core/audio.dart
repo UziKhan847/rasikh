@@ -303,6 +303,7 @@ class WbwAudio {
     _active?.cancel();
     final handle = PlaybackHandle();
     _active = handle;
+    playing.value = true;
     () async {
       for (var w = firstWord; w <= lastWord; w++) {
         if (handle.cancelled) break;
@@ -310,12 +311,17 @@ class WbwAudio {
         await _playToEnd(surah, ayah, w);
       }
       if (!handle.cancelled) onWord(-1);
+      if (identical(_active, handle)) playing.value = false;
     }();
     return handle;
   }
 
+  /// Whether words are playing ([playWords]).
+  final ValueNotifier<bool> playing = ValueNotifier(false);
+
   Future<void> stop() async {
     _active?.cancel();
+    playing.value = false;
     await _player.stop();
   }
 

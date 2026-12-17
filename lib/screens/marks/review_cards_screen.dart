@@ -28,6 +28,7 @@ import '../mushaf_screen.dart';
 import 'marking.dart';
 import 'report_pdf.dart';
 import 'review_bar.dart';
+import 'review_listen.dart' show ReviewListen;
 import '../../core/recite_back.dart';
 import 'review_setup_sheet.dart';
 import 'word_marks_sheet.dart';
@@ -356,11 +357,15 @@ class _ReviewCardsScreenState extends State<ReviewCardsScreen> {
             onTarget: () {
               if (_c.hasNext) _c.next();
             },
-            stillOn: () => mounted && _c.current?.id == cur.id));
+            stillOn: () => mounted && _c.current?.id == cur.id,
+            listen: ReviewListen.of(_c)));
       }
-      if (hit(KeyAction.repLess)) return did(() => uncountRep(_c.store, cur));
+      if (hit(KeyAction.repLess)) return did(() => uncountRep(_c.store, cur, listen: ReviewListen.of(_c)));
       if (hit(KeyAction.repReset) && canCountReps(_c.store, cur)) {
-        return did(() => _c.store.resetRepsToday(cur));
+        return did(() {
+          _c.store.resetRepsToday(cur);
+          ReviewListen.of(_c).reset();
+        });
       }
     }
     if (hit(KeyAction.undo)) return did(_c.undo);

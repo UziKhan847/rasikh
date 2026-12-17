@@ -11,7 +11,9 @@ import '../../ui/kit.dart';
 import '../../ui/mark_style.dart';
 import 'marking.dart';
 import '../../ui/bidi.dart';
+import '../follow/follow_ui.dart' show FollowStrip;
 import 'rep_counter.dart';
+import 'review_listen.dart';
 
 /// The bar shown while reviewing marks (muṣḥaf and verse cards): what the
 /// current mark is and where it stands in the queue, which kind the arrows
@@ -54,9 +56,11 @@ class ReviewBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: Listenable.merge([controller, controller.store]),
+      listenable: Listenable.merge(
+          [controller, controller.store, ReviewListen.of(controller)]),
       builder: (context, _) {
         final c = controller;
+        final listen = ReviewListen.of(c);
         final m = c.current;
         final fixed = m != null && c.isFixed(m);
         // The kinds in the queue, for the arrow filter.
@@ -175,6 +179,7 @@ class ReviewBar extends StatelessWidget {
             ink: ink,
             sub: sub,
             accent: accent,
+            listen: listen,
             onTarget: () {
               if (c.hasNext) c.next();
             },
@@ -287,6 +292,8 @@ class ReviewBar extends StatelessWidget {
           ]);
         }
         final body = Column(mainAxisSize: MainAxisSize.min, children: [
+          // (In the Hifẓ home its status is over the pages.)
+          if (listen.on) FollowStrip(ink: ink, sub: sub, accent: accent),
           caption,
           const SizedBox(height: 6),
           chips,

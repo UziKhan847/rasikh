@@ -16,6 +16,8 @@ extension _FollowChrome on _MushafPageScreenState {
   /// Memorizing, it's revealing what's recited (the memorize bar's own).
   Future<void> _hifzFollow() async {
     if (_memorizing) return _memoListen();
+    // Reviewing, it's counting the mark's words as they're said.
+    if (_reviewing) return ReviewListen.of(_review!).toggle(context);
     if (_following) {
       _hifzSetTool(_HifzTool.none);
       if (identical(_fs.owner, this)) await _fs.stop();

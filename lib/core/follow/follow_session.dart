@@ -9,6 +9,8 @@ import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
 
 import '../../data/mushaf.dart';
+import '../audio.dart';
+import '../recite_back.dart';
 import 'follow_debug.dart';
 import 'follow_model.dart';
 import 'follow_worker.dart';
@@ -74,7 +76,8 @@ enum FollowStatus { off, starting, listening, searching, paused, failed }
 /// What does the work: the mic and the model ([SherpaFollowEngine]), or a
 /// stand-in in tests.
 abstract class FollowEngine {
-  /// ('progress' | 'jump' | 'lost', word).
+  /// ('progress' | 'jump' | 'lost', word); of a portion ([setPortion]),
+  /// ('said', its first word) each time it's been said.
   Stream<(String, int)> get events;
   Stream<FollowHeard> get heard;
 
@@ -91,6 +94,11 @@ abstract class FollowEngine {
 
   /// Strict following: see FollowAligner.strict.
   void setStrict(bool on);
+
+  /// Only words [first]..[last] listened for, again and again, each time
+  /// said ('said') — or following again (null). [goOn]: straight on from
+  /// the portion before.
+  void setPortion((int, int)? words, {bool goOn = false});
   Future<void> stop();
   Future<void> dispose();
 }
@@ -142,6 +150,84 @@ class FollowSession {
     word.value = w;
     jumps.value++;
     e.setPosition(w + 1);
+  }
+
+  // ── one portion, said again and again ──
+
+  /// The words listened for alone (first and last, indexes into [words]);
+  /// null: following.
+  (int, int)? get portion => _portion;
+  (int, int)? _portion;
+
+  /// How many times the portion has been said, since it was set.
+  final rounds = ValueNotifier<int>(0);
+
+  /// How many times it's to be said (0: no limit): shown with [rounds].
+  int roundTarget = 0;
+
+  /// Listens for the words from [a] to [b] (each a global āyah and a word
+  /// in it) alone, from 0.
+  void setPortion((int, int) a, (int, int) b, {bool goOn = false}) {
+    final w = words, e = _engine;
+    if (w == null || e == null) return;
+    final p = (w.indexOf(a.$1, a.$2), w.indexOf(b.$1, b.$2));
+    _portion = p;
+    _watchAudio(true);
+    elsewhere.value = null;
+    word.value = p.$1 - 1;
+    rounds.value = 0;
+    e.setPortion(p, goOn: goOn);
+    _syncAudio();
+  }
+
+  /// Following again, from āyah [g], word [word0].
+  void clearPortion(int g, int word0) {
+    if (_portion == null) return;
+    _portion = null;
+    rounds.value = 0;
+    _engine?.setPortion(null);
+    setPosition(g, word0);
+    _syncAudio();
+  }
+
+  /// A portion isn't listened for while the reciter plays: he isn't them.
+  bool _held = false, _syncing = false;
+
+  static final _audio = <ValueNotifier<bool>>[
+    AyahAudio.instance.playing,
+    WbwAudio.instance.playing,
+    ReciteBack.instance.playing,
+  ];
+
+  bool _watching = false;
+  void _watchAudio(bool on) {
+    if (on == _watching) return;
+    _watching = on;
+    for (final p in _audio) {
+      on ? p.addListener(_syncAudio) : p.removeListener(_syncAudio);
+    }
+  }
+
+  Future<void> _syncAudio() async {
+    if (_syncing) return;
+    _syncing = true;
+    try {
+      while (active) {
+        final hold = _portion != null && _watching && _audio.any((p) => p.value);
+        if (hold && (status.value == FollowStatus.listening || status.value == FollowStatus.searching)) {
+          _held = true;
+          await pause();
+        } else if (!hold && _held) {
+          _held = false;
+          if (_pausedAway) return;
+          await resume();
+        } else {
+          return;
+        }
+      }
+    } finally {
+      _syncing = false;
+    }
   }
 
   /// The last transcript and how long it took, for "Show what's heard".
@@ -269,7 +355,9 @@ class FollowSession {
   }
 
   /// Starts following from āyah [g], word [word0], with [model].
-  Future<void> start(({String dir, FollowTier tier}) model, int g, int word0) async {
+  /// [portion]: for those words alone (see [setPortion]).
+  Future<void> start(({String dir, FollowTier tier}) model, int g, int word0,
+      {((int, int), (int, int))? portion}) async {
     if (active) await stop();
     status.value = FollowStatus.starting;
     failure = null;
@@ -288,6 +376,7 @@ class FollowSession {
       word.value = from - 1;
       if (_view.isNotEmpty) e.setView(_view);
       e.setStrict(_strict);
+      if (portion != null) setPortion(portion.$1, portion.$2);
       if (!await e.start(from)) {
         failure = 'mic';
         await _teardown(FollowStatus.failed);
@@ -296,6 +385,7 @@ class FollowSession {
       status.value = FollowStatus.listening;
       _watchMic();
       _watchLifecycle(true);
+      _syncAudio();
     } catch (e) {
       failure = '$e';
       debugPrint('follow: $e');
@@ -312,7 +402,19 @@ class FollowSession {
       final (su, ay) = MushafRepo.surahAyahOf(ws.ayahOf[w]);
       return 'follow: $kind $su:$ay:${ws.word0Of[w] + 1}';
     });
+    if (_portion case (final a, final b)) {
+      // (Said of the portion before, as it changed: not this one's.)
+      if (kind == 'progress' && w >= a && w <= b) word.value = w;
+      if (kind == 'said' && w == a) {
+        rounds.value++;
+        // The next round is from its start.
+        if (_portion == (a, b)) word.value = a - 1;
+      }
+      return;
+    }
     switch (kind) {
+      case 'said':
+        break;
       case 'elsewhere':
         elsewhere.value = w;
       case 'lost':
@@ -429,6 +531,10 @@ class FollowSession {
     elsewhere.value = null;
     heard.value = null;
     _view = const [];
+    _portion = null;
+    _held = false;
+    rounds.value = 0;
+    _watchAudio(false);
     await e?.dispose();
   }
 }
@@ -603,6 +709,10 @@ class SherpaFollowEngine implements FollowEngine {
 
   @override
   void setStrict(bool on) => _to.send(FollowSetStrict(on));
+
+  @override
+  void setPortion((int, int)? words, {bool goOn = false}) =>
+      _to.send(FollowSetPortion(words?.$1 ?? -1, words?.$2 ?? -1, goOn: goOn));
 
   @override
   void setView(List<(int, int)> ranges) => _to.send(FollowSetView(Int32List.fromList([

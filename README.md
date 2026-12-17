@@ -19,7 +19,7 @@ flutter pub get   # also runs gen-l10n (pubspec `generate: true`)
 flutter run
 ```
 
-Requires Flutter 3.27+ (Material 3 `WidgetState*` APIs, `Color.withValues`).
+Requires Flutter 3.50+ (Dart 3.14; `window_manager` needs it).
 Dependencies: `flutter_localizations` + `intl` (localization), `flutter_svg`,
 `shared_preferences` (settings + progress), `audioplayers` (recitation),
 `http` + `path_provider` (offline downloads), `flutter_local_notifications` +

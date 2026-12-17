@@ -178,6 +178,11 @@ class AppSettings extends ChangeNotifier implements DesignPrefs {
   /// the next (0: off, one moves on oneself).
   int reviewRepTarget = 0;
 
+  /// Memorizing as one recites: each āyah said this many times before the
+  /// next, hidden again after each (0: off, once through; -1: no limit,
+  /// until one moves on).
+  int memorizeRepeat = 0;
+
   /// Searching by voice (say «ابحث», then the words): off unless switched
   /// on — it keeps the microphone on while a muṣḥaf or the Reader is open.
   bool voiceSearch = false;
@@ -549,6 +554,7 @@ class AppSettings extends ChangeNotifier implements DesignPrefs {
     followKeep = m['followKeep'] == true;
     followStrict = m['followStrict'] != false;
     reviewRepTarget = ((m['reviewRepTarget'] as num?)?.toInt() ?? 0).clamp(0, 100);
+    memorizeRepeat = ((m['memorizeRepeat'] as num?)?.toInt() ?? 0).clamp(-1, 100);
     shareLength = switch (m['shareLength']) {
       final String v when v == 'forever' || (int.tryParse(v) ?? 0) > 0 => v,
       _ => 'forever',
@@ -698,6 +704,7 @@ class AppSettings extends ChangeNotifier implements DesignPrefs {
         'followStrict': followStrict,
         'shareLength': shareLength,
         'reviewRepTarget': reviewRepTarget,
+        'memorizeRepeat': memorizeRepeat,
         'voiceSearch': voiceSearch,
         'packDirs': packDirs,
         'fluencyCardFont': fluencyCardFont,

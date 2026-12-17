@@ -10,6 +10,7 @@ import '../../core/marks/marks_store.dart';
 import '../../core/marks/qc_words.dart';
 import '../../core/marks/word_ref.dart';
 import '../../core/memorize.dart';
+import '../../core/memorize_repeat.dart';
 import '../../core/recite_back.dart';
 import '../../core/responsive.dart';
 import '../../core/settings.dart';
@@ -112,7 +113,8 @@ class _MemorizeCardsScreenState extends State<MemorizeCardsScreen> {
     if (!mounted) return;
     // Revealed or hidden by hand while revealing what's recited: they'll
     // recite on from the first hidden word.
-    if (_listening && !_revealing && _c.revealedEnd != _endSeen &&
+    // (An āyah at a time, MemorizeRepeat sees to it.)
+    if (_listening && MemorizeRepeat.of(_c) == null && !_revealing && _c.revealedEnd != _endSeen &&
         identical(FollowSession.instance.owner, this)) {
       final (g, w) = MushafRepo.tokenAt(_script, _c.nextHiddenWord);
       FollowSession.instance.setPosition(g, w < 0 ? 0 : w);
@@ -330,16 +332,33 @@ class _MemorizeCardsScreenState extends State<MemorizeCardsScreen> {
     final (g, w) = MushafRepo.tokenAt(_script, _c.nextHiddenWord);
     setState(() => _listening = true);
     _endSeen = _c.revealedEnd;
-    final ok = await startFollow(context, this, g, w < 0 ? 0 : w, strict: true);
+    final times = SettingsScope.of(context).memorizeRepeat;
+    await MushafRepo.ensure('uthmani');
+    if (!mounted) return;
+    final ok = await startFollow(context, this, g, w < 0 ? 0 : w,
+        strict: true, portion: times == 0 ? null : MemorizeRepeat.portionOf(_c));
     if (mounted && !ok) setState(() => _listening = false);
-    if (ok) _setView();
+    if (!ok || !mounted) return;
+    if (times != 0) MemorizeRepeat.apply(_c, times);
+    _setView();
+  }
+
+  /// "Repeat each verse", chosen: as it listens, or it begins to.
+  void _repeatChanged() {
+    final times = SettingsScope.of(context).memorizeRepeat;
+    if (!_listening) {
+      if (times != 0) _listen();
+      return;
+    }
+    if (FollowSession.instance.active) MemorizeRepeat.apply(_c, times);
+    _endSeen = _c.revealedEnd;
   }
 
   /// A word heard: shown, with what's before it. Found reciting elsewhere
   /// (far on, or far back): it goes there, everything before the word
   /// showing and everything after it hidden.
   void _heard() {
-    if (!mounted || !_listening) return;
+    if (!mounted || !_listening || MemorizeRepeat.of(_c) != null) return;
     final place = FollowSession.instance.place;
     if (place == null) return;
     final t = MushafRepo.tokenOf(_script, place.$1, place.$2);
@@ -769,6 +788,7 @@ class _MemorizeCardsScreenState extends State<MemorizeCardsScreen> {
                               .play(clips, rate: SettingsScope.of(context).playbackSpeed),
                           onListen: kFollowSupported ? _listen : null,
                           listening: _listening,
+                          onRepeatChanged: kFollowSupported ? _repeatChanged : null,
                           listenStatus: FollowStrip(
                               ink: paper.ink,
                               sub: paper.sub,

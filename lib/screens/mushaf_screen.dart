@@ -35,12 +35,14 @@ import 'mushaf/pack_sheet.dart';
 import '../core/packs/pack_updates.dart';
 import 'quran_screen.dart';
 import '../core/memorize.dart';
+import '../core/memorize_repeat.dart';
 import '../core/mushaf_edition.dart' show mushafEditionName, mushafEditionOn;
 import '../core/recite_back.dart';
 import 'mushaf/memorize_bar.dart';
 import 'mushaf/memorize_cards_screen.dart';
 import '../core/marks/review.dart';
 import 'marks/review_bar.dart';
+import 'marks/review_listen.dart';
 import 'marks/review_cards_screen.dart';
 import '../ui/ornaments/ornaments.dart';
 import '../ui/tajwid_colors.dart';
@@ -816,7 +818,9 @@ class _MushafPageScreenState extends State<MushafPageScreen>
   void _attachReview(ReviewController r, {bool go = true}) {
     if (_marking.active) _marking.stop();
     _review?.removeListener(_onReview);
+    if (_review case final was?) ReviewListen.of(was).removeListener(_onReviewListen);
     _review = r..addListener(_onReview);
+    ReviewListen.of(r).addListener(_onReviewListen);
     _focus = r.current?.ref;
     _focusTo = r.current?.to;
     _focusAlso = r.current?.also ?? const [];
@@ -824,11 +828,19 @@ class _MushafPageScreenState extends State<MushafPageScreen>
     if (mounted) setState(() {});
   }
 
+  /// Counting the reviewed mark by ear: on or off, or said once more.
+  void _onReviewListen() {
+    if (mounted) setState(() {});
+  }
+
+  bool get _reviewHears => _reviewing && ReviewListen.of(_review!).on;
+
   void _onReview() {
     final r = _review;
     if (r == null || !mounted) return;
     if (!r.active) {
       r.removeListener(_onReview);
+      ReviewListen.of(r).removeListener(_onReviewListen);
       setState(() {
         _review = null;
         _focus = null;
@@ -1132,7 +1144,9 @@ class _MushafPageScreenState extends State<MushafPageScreen>
     if (m == null || !mounted) return;
     // Revealed or hidden by hand while revealing what's recited: they'll
     // recite on from the first hidden word.
-    if (_memoFollow && !_memoRevealing && m.revealedEnd != _memoEndSeen &&
+    // (An āyah at a time, MemorizeRepeat sees to it.)
+    if (_memoFollow && MemorizeRepeat.of(m) == null &&
+        !_memoRevealing && m.revealedEnd != _memoEndSeen &&
         identical(FollowSession.instance.owner, this)) {
       final (g, w) = MushafRepo.tokenAt(_script, m.nextHiddenWord);
       FollowSession.instance.setPosition(g, w < 0 ? 0 : w);
@@ -1167,9 +1181,29 @@ class _MushafPageScreenState extends State<MushafPageScreen>
     if (_following) _update(() => _hifzTool = _HifzTool.none);
     _update(() => _memoFollow = true);
     _memoEndSeen = m.revealedEnd;
-    final ok = await startFollow(context, this, g, w < 0 ? 0 : w, strict: true);
+    final times = SettingsScope.of(context).memorizeRepeat;
+    await MushafRepo.ensure('uthmani');
+    if (!mounted) return;
+    final ok = await startFollow(context, this, g, w < 0 ? 0 : w,
+        strict: true, portion: times == 0 ? null : MemorizeRepeat.portionOf(m));
     if (mounted && !ok) _update(() => _memoFollow = false);
-    if (ok) _followSetView();
+    if (!ok || !mounted) return;
+    if (times != 0 && identical(_memo, m)) MemorizeRepeat.apply(m, times);
+    _followSetView();
+  }
+
+  /// "Repeat each verse", chosen: as it listens, or it begins to.
+  void _memoRepeatChanged() {
+    final m = _memo;
+    if (m == null) return;
+    final times = SettingsScope.of(context).memorizeRepeat;
+    if (!_memoFollow) {
+      if (times != 0) _memoListen();
+      return;
+    }
+    if (FollowSession.instance.active) MemorizeRepeat.apply(m, times);
+    _memoEndSeen = m.revealedEnd;
+    _update(() {});
   }
 
   /// A word heard while memorizing: shown (with what's before it). Found
@@ -1180,7 +1214,7 @@ class _MushafPageScreenState extends State<MushafPageScreen>
   void _memoHeard() {
     final m = _memo;
     final place = FollowSession.instance.place;
-    if (m == null || place == null) return;
+    if (m == null || place == null || MemorizeRepeat.of(m) != null) return;
     final t = MushafRepo.tokenOf(_script, place.$1, place.$2);
     FollowDebug.log(() => 'memo: heard token $t, revealed to ${m.revealedEnd}');
     final next = m.nextHiddenWord;
@@ -1332,6 +1366,7 @@ class _MushafPageScreenState extends State<MushafPageScreen>
         onPlayClips: _playClips,
         onListen: kFollowSupported ? _memoListen : null,
         listening: _memoFollow,
+        onRepeatChanged: kFollowSupported ? _memoRepeatChanged : null,
         // (Revealing what's recited: its status is over the pages.)
         onSwitchView: _memorizeAsCards,
         onEnd: _endMemorize,
@@ -1687,6 +1722,7 @@ class _MushafPageScreenState extends State<MushafPageScreen>
     final r = _review;
     if (r != null) {
       r.removeListener(_onReview);
+      ReviewListen.of(r).removeListener(_onReviewListen);
       Future.microtask(r.end);
     }
     if (_memo != null) {
@@ -4054,11 +4090,15 @@ class _MushafPageScreenState extends State<MushafPageScreen>
                 onTarget: () {
                   if (r.hasNext) r.next();
                 },
-                stillOn: () => mounted && _review?.current?.id == cur.id));
+                stillOn: () => mounted && _review?.current?.id == cur.id,
+                listen: ReviewListen.of(r)));
           }
-          if (hit(KeyAction.repLess)) return did(() => uncountRep(store, cur));
+          if (hit(KeyAction.repLess)) return did(() => uncountRep(store, cur, listen: ReviewListen.of(r)));
           if (hit(KeyAction.repReset) && canCountReps(store, cur)) {
-            return did(() => store.resetRepsToday(cur));
+            return did(() {
+              store.resetRepsToday(cur);
+              ReviewListen.of(r).reset();
+            });
           }
         }
         if (hit(KeyAction.undo)) return did(r.undo);

@@ -7,6 +7,7 @@ import 'package:sherpa_onnx/sherpa_onnx.dart' as so;
 
 import 'follow_aligner.dart';
 import 'follow_text.dart';
+import 'repeat_aligner.dart';
 
 const kFollowSampleRate = 16000;
 
@@ -86,6 +87,15 @@ class FollowSetStrict {
   const FollowSetStrict(this.on);
 }
 
+/// Only these words are listened for, again and again (see RepeatAligner);
+/// [first] below 0: following again. [goOn]: right after the portion before
+/// it, without a pause — what they've said since counts.
+class FollowSetPortion {
+  final int first, last;
+  final bool goOn;
+  const FollowSetPortion(this.first, this.last, {this.goOn = false});
+}
+
 class FollowShutdown {
   const FollowShutdown();
 }
@@ -144,6 +154,8 @@ Future<void> followWorkerMain(List<Object> args) async {
           w.resetAudio();
         case FollowSetStrict(:final on):
           w.aligner.strict = on;
+        case FollowSetPortion(:final first, :final last, :final goOn):
+          w.setPortion(first, last, goOn);
         case FollowShutdown():
           w.free();
           inbox.close();
@@ -159,6 +171,18 @@ class _Worker {
   final SendPort toMain;
   final _Ring ring;
   late final FollowAligner aligner;
+
+  /// The portion said again and again (null: following), and its first word.
+  RepeatAligner? _repeat;
+  int _repeatFirst = 0;
+
+  /// A short portion: where what they're saying now began (samples; -1:
+  /// they aren't speaking).
+  int _utterance = -1;
+
+  /// Kept before it (the detector is a little late), and the silence put
+  /// after it: the model needs both around a lone word.
+  static const _lead = kFollowSampleRate * 7 ~/ 10, _tail = kFollowSampleRate ~/ 2;
   late final so.OfflineRecognizer recognizer;
   late final so.VoiceActivityDetector vad;
 
@@ -168,12 +192,13 @@ class _Worker {
   int? _oddByte; // a chunk can end half-way through a sample
 
   final _clock = Stopwatch()..start();
-  int _audioMs = 0;
+  int _samples = 0;
+  int get _audioMs => _samples * 1000 ~/ kFollowSampleRate;
   int _lastSpeechMs = -1 << 30;
   int _lastPassAt = -1 << 30;
   int _lastPassMs = 0;
   bool _scheduled = false, _freed = false;
-  bool _flushed = true, _cleared = true;
+  bool _flushed = true, _cleared = true, _paused = false;
 
   _Worker(this.cfg, this.toMain)
       : ring = _Ring((cfg.windowSeconds * kFollowSampleRate).round()) {
@@ -232,7 +257,7 @@ class _Worker {
     if (samples.isEmpty) return;
     _level(samples);
     ring.add(samples);
-    _audioMs += samples.length * 1000 ~/ kFollowSampleRate;
+    _samples += samples.length;
     var i = 0;
     while (i < samples.length) {
       final take = (_vadWindow - _vadFill).clamp(0, samples.length - i);
@@ -242,7 +267,15 @@ class _Worker {
       if (_vadFill == _vadWindow) {
         vad.acceptWaveform(_vadBuf);
         _vadFill = 0;
-        if (vad.isDetected()) _lastSpeechMs = _audioMs;
+        final speaking = vad.isDetected();
+        if (speaking) _lastSpeechMs = _audioMs;
+        if (_repeat?.short ?? false) {
+          if (speaking && _utterance < 0) {
+            _utterance = _samples;
+          } else if (!speaking && _utterance >= 0) {
+            _endUtterance();
+          }
+        }
         // Its segments aren't used: don't let them pile up.
         while (!vad.isEmpty()) {
           vad.pop();
@@ -258,6 +291,7 @@ class _Worker {
     } else if (!_flushed) {
       // One last pass as they pause.
       _flushed = true;
+      _paused = true;
       _schedule();
     } else if (!_cleared && silence >= cfg.resetAfterSilenceMs) {
       _cleared = true;
@@ -276,16 +310,123 @@ class _Worker {
     });
   }
 
+  void setPortion(int first, int last, bool goOn) {
+    final before = _repeat;
+    goOn = goOn && before != null;
+    _repeat = first < 0
+        ? null
+        : RepeatAligner(aligner.words.sublist(first, last + 1),
+            from: goOn ? before.taken : _samples / kFollowSampleRate);
+    _repeatFirst = first;
+    // (What they're saying now began before it: by itself from here.)
+    if (goOn && _utterance < 0 && _repeat!.short && vad.isDetected()) _utterance = _samples;
+    if (!goOn) resetAudio();
+  }
+
+  /// The audio since what they're saying now began.
+  Float32List _sinceUtterance() {
+    final all = ring.snapshot();
+    final n = (_samples - _utterance + _lead).clamp(0, all.length);
+    return Float32List.sublistView(all, all.length - n);
+  }
+
+  /// A short portion, and they've paused: what they said, by itself.
+  void _endUtterance() {
+    final audio = _sinceUtterance();
+    _utterance = -1;
+    final padded = Float32List(audio.length + _tail)..setRange(0, audio.length, audio);
+    final stream = recognizer.createStream();
+    try {
+      stream.acceptWaveform(samples: padded, sampleRate: kFollowSampleRate);
+      recognizer.decode(stream);
+      final r = recognizer.getResult(stream);
+      final now = _samples / kFollowSampleRate;
+      _sendRepeat(_repeat!.endUtterance(
+          _timed(r, now - audio.length / kFollowSampleRate, audio.length / kFollowSampleRate),
+          now: now));
+      toMain.send(FollowHeard(r.text, 0, audio.length / kFollowSampleRate));
+    } finally {
+      stream.free();
+    }
+  }
+
+  bool _sendRepeat(List<RepeatEvent> events) {
+    var said = false;
+    for (final e in events) {
+      switch (e) {
+        case RepeatProgress(:final word):
+          toMain.send(('progress', _repeatFirst + word));
+        case RepeatSaid():
+          said = true;
+          toMain.send(('said', _repeatFirst));
+      }
+    }
+    return said;
+  }
+
+  /// [r]'s words, with when each was said ([from]: the audio's start).
+  static List<HeardWord> _timed(so.OfflineRecognizerResult r, double from, double seconds) {
+    final out = <HeardWord>[];
+    final at = r.timestamps;
+    if (at.length == r.tokens.length && at.isNotEmpty) {
+      var w = StringBuffer();
+      var start = 0.0, end = 0.0;
+      void close() {
+        final t = FollowText.word(w.toString());
+        if (t.isNotEmpty) out.add(HeardWord(t, from + start, from + end));
+        w = StringBuffer();
+      }
+
+      for (final (i, tok) in r.tokens.indexed) {
+        for (final ch in tok.split('')) {
+          if (ch == '▁' || ch == ' ' || ch == '|') {
+            close();
+            continue;
+          }
+          if (w.isEmpty) start = at[i];
+          end = at[i];
+          w.write(ch);
+        }
+      }
+      close();
+      return out;
+    }
+    // No times given: spread evenly (and the audio let go of at a count).
+    final ws = FollowText.words(r.text);
+    for (final (i, t) in ws.indexed) {
+      final s = seconds / ws.length;
+      out.add(HeardWord(t, from + i * s, from + (i + 1) * s));
+    }
+    return out;
+  }
+
+  void _hearPortion(RepeatAligner rep, so.OfflineRecognizerResult r, int length, bool pause) {
+    final from = (_samples - length) / kFollowSampleRate;
+    final said = _sendRepeat(rep.update(_timed(r, from, length / kFollowSampleRate),
+        now: _samples / kFollowSampleRate, pause: pause));
+    if (said && r.timestamps.isEmpty) ring.clear();
+  }
+
   void _pass() {
+    final pause = _paused;
+    _paused = false;
     _lastPassAt = _clock.elapsedMilliseconds;
-    final audio = ring.snapshot();
+    final short = _repeat?.short ?? false;
+    // (A pause is _endUtterance's.)
+    if (short && _utterance < 0) return;
+    final audio = short ? _sinceUtterance() : ring.snapshot();
     if (audio.length < kFollowSampleRate * .3) return;
     final stream = recognizer.createStream();
     try {
       stream.acceptWaveform(samples: audio, sampleRate: kFollowSampleRate);
       recognizer.decode(stream);
-      final text = recognizer.getResult(stream).text;
+      final result = recognizer.getResult(stream);
+      final text = result.text;
       _lastPassMs = _clock.elapsedMilliseconds - _lastPassAt;
+      final rep = _repeat;
+      if (rep != null) {
+        _hearPortion(rep, result, audio.length, pause);
+      } else {
       for (final e in aligner.update(FollowText.words(text))) {
         toMain.send(switch (e) {
           FollowProgress(:final word) => ('progress', word),
@@ -293,6 +434,7 @@ class _Worker {
           FollowLost() => ('lost', -1),
           FollowElsewhere(:final word) => ('elsewhere', word),
         });
+      }
       }
       toMain.send(FollowHeard(text, _lastPassMs, audio.length / kFollowSampleRate));
     } finally {
@@ -305,6 +447,7 @@ class _Worker {
     _vadFill = 0;
     _oddByte = null;
     vad.reset();
+    _utterance = -1;
     _lastSpeechMs = -1 << 30;
     _flushed = true;
     _cleared = true;

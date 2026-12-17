@@ -1,7 +1,10 @@
 import 'dart:async';
 import 'dart:ui' as ui;
+import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+import 'package:rasikh/core/marks/word_ref.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -553,6 +556,73 @@ void main() {
       await tester.tapAt(r.tokenRect(MushafRepo.tokenOf(kOldMadani, g, -1))!.center);
       await tester.pump(const Duration(milliseconds: 600));
       expect(verses, [g]);
+    });
+
+    testWidgets('a reviewed mark over several words: one box a line', (tester) async {
+      tester.view.physicalSize = const Size(400, 700);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final paper = kMushafPapers['white']!;
+      final key = GlobalKey();
+      final hold = Object();
+      await tester.runAsync(() async {
+        high.window.hold(hold, 442, 442, focus: 442);
+        for (var i = 0; i < 200 && high.window.imageOf(442) == null; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 20));
+        }
+      });
+      addTearDown(() => high.window.release(hold));
+      Future<RenderOriginalPage> show(WordRef from, WordRef? to, [List<WordRef> also = const []]) async {
+        await tester.pumpWidget(Directionality(
+          textDirection: TextDirection.ltr,
+          child: RepaintBoundary(
+            key: key,
+            child: ColoredBox(
+              color: paper.paper,
+              child: OriginalPageView(
+                handlers: MushafTapHandlers(),
+                spec: OriginalPageSpec(
+                    atlas: high,
+                    page: 442,
+                    ink: paper.ink,
+                    ornament: paper.frame,
+                    accent: paper.acc,
+                    strongBg: paper.hl2,
+                    verseBg: paper.hl,
+                    tajwid: printTajwidColours(false),
+                    focus: from.key,
+                    focusTo: to?.key ?? -1,
+                    focusAlso: [for (final w in also) w.key]),
+              ),
+            ),
+          ),
+        ));
+        return tester.renderObject<RenderOriginalPage>(find.byType(OriginalPageView));
+      }
+
+      Rect box(RenderOriginalPage r, WordRef w) =>
+          r.tokenRect(MushafRepo.tokenOf(kOldMadani, w.globalAyah, w.word0))!;
+      const a = WordRef(36, 31, 2), b = WordRef(36, 31, 5);
+      var r = await show(a, b);
+      expect(r.debugFocusRects, [box(r, a).expandToInclude(box(r, b))]);
+      if (Platform.environment['SHOTS'] case final dir?) {
+        await tester.runAsync(() async {
+          final img = await (key.currentContext!.findRenderObject()! as RenderRepaintBoundary)
+              .toImage(pixelRatio: 2);
+          final d = await img.toByteData(format: ui.ImageByteFormat.png);
+          File('$dir/outline_1405.png').writeAsBytesSync(d!.buffer.asUint8List());
+        });
+      }
+      // Over several lines: a box on each, a ۝ between two āyāt inside.
+      r = await show(a, const WordRef(36, 33, 2));
+      final tops = {for (final x in r.debugFocusRects) x.top};
+      expect(tops.length, r.debugFocusRects.length);
+      expect(tops.length, greaterThan(1));
+      // One word; and a word paired from apart, each its own.
+      r = await show(a, null);
+      expect(r.debugFocusRects, [box(r, a)]);
+      r = await show(a, null, [b]);
+      expect(r.debugFocusRects, unorderedEquals([box(r, a), box(r, b)]));
     });
 
     testWidgets('every page shares one scale and one grid', (tester) async {

@@ -454,15 +454,21 @@ class RenderOriginalPage extends RenderBox implements MouseTrackerAnnotation {
             Paint()..color = s.ink.withValues(alpha: .07));
       }
     }
-    // Behind the words: the recited āyah, the word, the marks' tints.
+    // Behind the words: the mark in focus (one ground a line), the recited
+    // āyah, the word, the marks' tints.
+    final (focusTokens, focusRects) = _focusRuns(d);
+    for (final r in focusRects) {
+      canvas.drawRect(r.shift(offset), Paint()..color = s.strongBg);
+    }
     for (final t in d.order) {
       final w = _wordAt(t);
       if (w == null) continue;
       if (s.hideFrom >= 0 && t >= s.hideFrom) continue;
+      if (focusTokens.contains(t)) continue;
       final key = WordRef.fromGlobal(w.ayah, w.isMarker ? -1 : w.wordIdx).key;
       final st = MushafLineSpec.tokenState(w, s.playAyah, s.playWord, s.reciting);
       final mv = marks[key];
-      final over = st == 1 || MushafLineSpec.inFocus(key, s.focus, s.focusTo, s.focusAlso)
+      final over = st == 1
           ? s.strongBg
           : (st == 2 ? s.verseBg : null);
       final bg = over ?? (mv?.open == null || mp == null ? null : mp.tintOf(mv!.open!));
@@ -509,7 +515,7 @@ class RenderOriginalPage extends RenderBox implements MouseTrackerAnnotation {
 
     final fs = d.pitch * _s / 1.8;
     _paintMarks(canvas, offset, d, marks, fs);
-    _paintFocus(canvas, offset, fs);
+    _paintFocus(canvas, offset, focusRects, fs);
     _paintFluency(canvas, offset, d, fs);
   }
 
@@ -537,34 +543,51 @@ class RenderOriginalPage extends RenderBox implements MouseTrackerAnnotation {
     }
   }
 
-  void _paintFocus(Canvas canvas, Offset o, double fs) {
-    final f = _spec.focus;
-    if (f < 0) return;
+  /// The words in focus: their tokens (a ۝ between two of them too), and a
+  /// box for each run of neighbours on a line.
+  (Set<int>, List<Rect>) _focusRuns(OriginalPageData d) {
+    final s = _spec;
+    if (s.focus < 0) return (const {}, const []);
+    final tokens = <int>{};
+    final rects = <Rect>[];
+    for (final row in d.rowTokens.values) {
+      final inLine = [...row]..sort();
+      final runs = MushafLineSpec.runsOf(inLine.length, focused: (i) {
+        final t = inLine[i];
+        final w = _wordAt(t);
+        if (w == null || (s.hideFrom >= 0 && t >= s.hideFrom)) return false;
+        final key = WordRef.fromGlobal(w.ayah, w.isMarker ? -1 : w.wordIdx).key;
+        return MushafLineSpec.inFocus(key, s.focus, s.focusTo, s.focusAlso);
+      }, marker: (i) => _wordAt(inLine[i])?.isMarker ?? false);
+      for (final (a, b) in runs) {
+        Rect? box;
+        for (var i = a; i <= b; i++) {
+          tokens.add(inLine[i]);
+          final r = tokenRect(inLine[i]);
+          if (r != null) box = box?.expandToInclude(r) ?? r;
+        }
+        if (box != null) rects.add(box);
+      }
+    }
+    return (tokens, rects);
+  }
+
+  void _paintFocus(Canvas canvas, Offset o, List<Rect> rects, double fs) {
+    if (rects.isEmpty) return;
     final w = (fs * .07).clamp(1.5, 3.0);
     final paint = Paint()
       ..style = PaintingStyle.stroke
       ..strokeWidth = w
       ..color = _spec.accent;
-    void outline(int t) {
-      final r = tokenRect(t);
-      if (r == null) return;
+    for (final r in rects) {
       canvas.drawRRect(
           RRect.fromRectAndRadius(r.shift(o).inflate(w), Radius.circular(fs * .25)), paint);
     }
-
-    if (_spec.focusTo <= f && _spec.focusAlso.isEmpty) {
-      final ref = WordRef.fromKey(f);
-      return outline(MushafRepo.tokenOf(_spec.atlas.script, ref.globalAyah, ref.word0));
-    }
-    // A mark over several words: each of them on this page.
-    final d = _data;
-    for (final t in d.order) {
-      final wd = _wordAt(t);
-      if (wd == null || (_spec.hideFrom >= 0 && t >= _spec.hideFrom)) continue;
-      final key = WordRef.fromGlobal(wd.ayah, wd.isMarker ? -1 : wd.wordIdx).key;
-      if (MushafLineSpec.inFocus(key, f, _spec.focusTo, _spec.focusAlso)) outline(t);
-    }
   }
+
+  /// Tests: the boxes drawn around the words in focus.
+  @visibleForTesting
+  List<Rect> get debugFocusRects => _focusRuns(_data).$2;
 
   void _paintFluency(Canvas canvas, Offset o, OriginalPageData d, double fs) {
     final f = _marks?.fluency ?? const <int, FluencyVisual>{};

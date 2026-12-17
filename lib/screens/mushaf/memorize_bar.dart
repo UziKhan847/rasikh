@@ -9,6 +9,7 @@ import '../../core/theme.dart';
 import '../../data/mushaf.dart';
 import '../../ui/app_icons.dart';
 import '../../ui/kit.dart';
+import '../../ui/repeat_number.dart';
 
 /// The bar shown while memorizing: where the cursor is, then — laid out
 /// right to left like the text — back an āyah, back a word, the next word,
@@ -29,6 +30,10 @@ class MemorizeBar extends StatelessWidget {
   /// Reveal what's recited (Follow my recitation): on or off; [listening]
   /// while it is.
   final VoidCallback? onListen;
+
+  /// Held (or right-clicked), the microphone offers how many times to
+  /// repeat each āyah ([AppSettings.memorizeRepeat]): called once chosen.
+  final VoidCallback? onRepeatChanged;
   final bool listening;
 
   /// While [listening]: shown in place of the hint (its status, and the
@@ -73,6 +78,7 @@ class MemorizeBar extends StatelessWidget {
     required this.onPlayPage,
     this.onPlayClips,
     this.onListen,
+    this.onRepeatChanged,
     this.listening = false,
     this.listenStatus,
     required this.onEnd,
@@ -133,6 +139,41 @@ class MemorizeBar extends StatelessWidget {
     );
     if (picked == null) return;
     play(picked < 0 ? clips : [clips[picked]]);
+  }
+
+  Widget _mic(BuildContext context) {
+    final off = controller.atEnd && !listening;
+    return Builder(builder: (context) {
+      Future<void> hold() async {
+        if (await showRepeatMenu(context, SettingsScope.of(context))) onRepeatChanged?.call();
+      }
+
+      final held = onRepeatChanged == null || off ? null : hold;
+      return Tooltip(
+        message: onRepeatChanged == null
+            ? context.l10n.mzListen
+            : '${context.l10n.mzListen}. ${context.l10n.mzListenHold}',
+        child: Material(
+          type: MaterialType.transparency,
+          child: InkWell(
+            key: const ValueKey('memo-listen'),
+            customBorder: const CircleBorder(),
+            onTap: off ? null : onListen,
+            onLongPress: held,
+            onSecondaryTap: held,
+            child: Container(
+              padding: EdgeInsets.all(vertical ? 7 : 10),
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: listening ? accent.withValues(alpha: .14) : null,
+              ),
+              child: Icon(AppIcons.mic,
+                  color: off ? sub.withValues(alpha: .5) : (listening ? accent : ink)),
+            ),
+          ),
+        ),
+      );
+    });
   }
 
   @override
@@ -257,15 +298,7 @@ class MemorizeBar extends StatelessWidget {
                   cards ? context.l10n.mzAsPage : context.l10n.mzAsCards,
                   onSwitchView),
             if (onListen != null)
-              IconButton(
-                key: const ValueKey('memo-listen'),
-                tooltip: context.l10n.mzListen,
-                isSelected: listening,
-                onPressed: c.atEnd ? null : onListen,
-                icon: Icon(AppIcons.mic, color: listening ? accent : ink),
-                style: IconButton.styleFrom(
-                    backgroundColor: listening ? accent.withValues(alpha: .14) : null),
-              ),
+              _mic(context),
             Tooltip(
               message: cards ? context.l10n.mzPlayCards : context.l10n.mzPlay,
               child: InkWell(
@@ -324,13 +357,7 @@ class MemorizeBar extends StatelessWidget {
                   icon(AppIcons.chevronRight, context.l10n.mzPrevWord,
                       c.atStart ? null : c.prevWord),
                   if (onListen != null)
-                    IconButton(
-                      key: const ValueKey('memo-listen'),
-                      tooltip: context.l10n.mzListen,
-                      isSelected: listening,
-                      onPressed: c.atEnd ? null : onListen,
-                      icon: Icon(AppIcons.mic, color: listening ? accent : ink),
-                    ),
+                    _mic(context),
                   Tooltip(
                     message: cards ? context.l10n.mzPlayCards : context.l10n.mzPlay,
                     child: InkWell(
@@ -470,6 +497,102 @@ class MemorizePad extends StatelessWidget {
           cell(AppIcons.prevVerse, context.l10n.mzPrevVerse, c.prevVerse),
         ]),
       ]),
+    );
+  }
+}
+
+/// How many times to repeat each āyah, offered (0: off, -1: no limit).
+const kVerseRepeats = [0, 3, 5, 7, 10, -1];
+
+String verseRepeatLabel(BuildContext context, int n) => switch (n) {
+      0 => context.l10n.mzRepeatOff,
+      -1 => context.l10n.rpNoLimit,
+      _ => context.l10n.rpTargetN(n),
+    };
+
+/// "Repeat each verse", in a menu over [context]'s button; whether one was
+/// chosen.
+Future<bool> showRepeatMenu(BuildContext context, AppSettings s) async {
+  final box = context.findRenderObject() as RenderBox?;
+  final overlay = Overlay.of(context).context.findRenderObject() as RenderBox?;
+  if (box == null || overlay == null) return false;
+  final at = box.localToGlobal(Offset.zero, ancestor: overlay);
+  final l = context.l10n;
+  final now = s.memorizeRepeat;
+  const other = -2;
+  final own = !kVerseRepeats.contains(now);
+  var v = await showMenu<int>(
+    context: context,
+    position: RelativeRect.fromLTRB(at.dx, at.dy, overlay.size.width - at.dx - box.size.width,
+        overlay.size.height - at.dy),
+    items: [
+      PopupMenuItem<int>(enabled: false, child: Text(l.mzRepeat)),
+      for (final n in [...kVerseRepeats.take(5), other, -1])
+        CheckedPopupMenuItem<int>(
+          key: ValueKey('verse-repeat-$n'),
+          value: n,
+          checked: n == other ? own : n == now,
+          child: Text(n != other
+              ? verseRepeatLabel(context, n)
+              : own
+                  ? '${l.rpOther} (${l.rpTargetN(now)})'
+                  : l.rpOther),
+        ),
+    ],
+  );
+  if (v == other) {
+    if (!context.mounted) return false;
+    v = await askRepeatNumber(context, now: now > 0 ? now : null);
+  }
+  if (v == null) return false;
+  s.update(() => s.memorizeRepeat = v!);
+  return true;
+}
+
+/// "Repeat each verse" among the options of memorizing and listening.
+class VerseRepeatChoice extends StatelessWidget {
+  final VoidCallback? onChanged;
+  const VerseRepeatChoice({super.key, this.onChanged});
+
+  @override
+  Widget build(BuildContext context) {
+    final s = SettingsScope.of(context);
+    final l = context.l10n;
+    return ListenableBuilder(
+      listenable: s,
+      builder: (context, _) {
+        final now = s.memorizeRepeat;
+        final own = !kVerseRepeats.contains(now);
+        void set(int n) {
+          s.update(() => s.memorizeRepeat = n);
+          onChanged?.call();
+        }
+
+        Widget chip(String label, bool on, VoidCallback tap, String key) => ChoiceChip(
+              key: ValueKey(key),
+              visualDensity: VisualDensity.compact,
+              label: Text(label),
+              selected: on,
+              onSelected: (_) => tap(),
+            );
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(l.mzRepeat, style: uiStyle(context, size: 14.5, weight: FontWeight.w700)),
+            Text(l.mzRepeatSub, style: uiStyle(context, size: 12.5, color: pal(context).ink3)),
+            const SizedBox(height: 8),
+            Wrap(spacing: 6, runSpacing: 4, children: [
+              for (final n in kVerseRepeats)
+                chip(n > 0 ? '$n' : verseRepeatLabel(context, n), n == now, () => set(n),
+                    'verse-repeat-chip-$n'),
+              chip(own ? '$now' : l.rpOther, own, () async {
+                final n = await askRepeatNumber(context, now: now > 0 ? now : null);
+                if (n != null) set(n);
+              }, 'verse-repeat-chip-other'),
+            ]),
+          ]),
+        );
+      },
     );
   }
 }

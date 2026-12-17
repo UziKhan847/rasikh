@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../core/follow/follow_session.dart' show kFollowSupported;
 import '../core/l10n.dart';
 import '../core/theme.dart';
 import '../ui/adaptive_sheet.dart';
@@ -62,6 +63,8 @@ class ButtonGuide extends StatelessWidget {
         row(AppIcons.memorize, l.mzMemorize, l.gdMemorize, l.gdMemorizeHold),
         row(AppIcons.pen, l.tcMark, l.gdMark, l.gdMarkHold),
         row(AppIcons.volume, l.recitation, l.gdRecitation, l.gdRecitationHold),
+        if (kFollowSupported) row(AppIcons.mic, l.followTitle, l.gdFollow, l.gdFollowHold),
+        row(Icons.timer_3_outlined, l.rpHowMany, l.gdCounter, l.gdCounterHold),
         row(AppIcons.more, l.tcMore, l.gdMore),
         QSectionLabel(l.tcMore),
         row(AppIcons.reader, l.hzView, l.gdView),

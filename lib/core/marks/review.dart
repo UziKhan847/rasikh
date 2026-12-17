@@ -30,14 +30,35 @@ class ReviewQuery {
   /// in [script]'s numbering).
   final Division? division;
   final int number;
+
+  /// Several of [division]'s numbers (empty: [number] alone).
+  final Set<int> numbers;
+
+  /// Only these āyāt ([verseKey]s), rather than a division; empty: not.
+  final Set<int> verses;
   final String script;
   final ReviewScope scope;
+
+  static int verseKey(int surah, int ayah) => surah * 1000 + ayah;
+
+  /// Whether a mark on [r] is where this looks (its first word's place).
+  bool holds(WordRef r, int Function(WordRef)? pageOf) {
+    if (verses.isNotEmpty) return verses.contains(verseKey(r.surah, r.ayah));
+    final d = division;
+    if (d == null) return true;
+    final n = d == Division.page
+        ? (pageOf == null ? -1 : pageOf(r))
+        : divisionOf(d, r.surah, r.ayah);
+    return numbers.isEmpty ? n == number : numbers.contains(n);
+  }
 
   const ReviewQuery({
     this.types = const {},
     this.status = ReviewStatus.open,
     this.division,
     this.number = 1,
+    this.numbers = const {},
+    this.verses = const {},
     this.script = 'uthmani',
     this.scope = ReviewScope.marks,
   });
@@ -48,6 +69,8 @@ class ReviewQuery {
     Division? division,
     bool everywhere = false,
     int? number,
+    Set<int>? numbers,
+    Set<int>? verses,
     String? script,
     ReviewScope? scope,
   }) =>
@@ -56,6 +79,10 @@ class ReviewQuery {
         status: status ?? this.status,
         division: everywhere ? null : division ?? this.division,
         number: number ?? this.number,
+        // (One number, or everywhere: not the several chosen before.)
+        numbers: numbers ?? (everywhere || number != null ? const {} : this.numbers),
+        verses: verses ??
+            (everywhere || division != null || number != null ? const {} : this.verses),
         script: script ?? this.script,
         scope: scope ?? this.scope,
       );
@@ -73,20 +100,12 @@ List<Mark> buildReviewQueue(
   FluencyStore? fluency,
 }) {
   final out = <Mark>[];
-  bool inPlace(WordRef r) {
-    final d = q.division;
-    if (d == null) return true;
-    final n = d == Division.page
-        ? (pageOf == null ? -1 : pageOf(r))
-        : divisionOf(d, r.surah, r.ayah);
-    return n == q.number;
-  }
 
   // The fluency marks, as marks of their own kinds (every one: they're not
   // fixed, they're read better).
   if (q.scope != ReviewScope.marks && fluency != null) {
     for (final f in fluency.marks) {
-      if (!inPlace(f.ref)) continue;
+      if (!q.holds(f.ref, pageOf)) continue;
       out.add(fluencyAsMark(f, bookId));
     }
   }
@@ -96,14 +115,7 @@ List<Mark> buildReviewQueue(
     final fixed = store.isFixed(m);
     if (q.status == ReviewStatus.open && fixed) continue;
     if (q.status == ReviewStatus.fixed && !fixed) continue;
-    final d = q.division;
-    if (d != null) {
-      final r = m.ref;
-      final n = d == Division.page
-          ? (pageOf == null ? -1 : pageOf(r))
-          : divisionOf(d, r.surah, r.ayah);
-      if (n != q.number) continue;
-    }
+    if (!q.holds(m.ref, pageOf)) continue;
     out.add(m);
   }
   out.sort((a, b) {

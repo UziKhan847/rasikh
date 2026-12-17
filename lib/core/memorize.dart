@@ -234,6 +234,16 @@ class MemorizeController extends ChangeNotifier {
     if (first < _end) _set(first, view: first);
   }
 
+  /// Hides āyah [g] and everything after it, staying on it: to be recited
+  /// from its start (again, or next).
+  void startVerse(int g) {
+    final first = MushafRepo.tokenOf(script, g, 0);
+    _set(first, view: first);
+  }
+
+  /// Shows everything through the end of āyah [g], staying on it.
+  void showVerse(int g) => _set(MushafRepo.tokenOf(script, g, -1) + 1);
+
   /// Whether any of the āyah in view is still hidden.
   bool get ayahHidden =>
       _end <= MushafRepo.tokenOf(script, viewAyah, -1);

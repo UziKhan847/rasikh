@@ -92,8 +92,9 @@ void showFollowElsewhere(BuildContext context, Object owner) {
 /// here, then the mic. False (and why, said) if it didn't start.
 /// [strict]: hidden words are revealed as they're heard — a slip on to
 /// another āyah mustn't reveal what was skipped (see FollowSession.strict).
+/// [portion]: those words alone, again and again (FollowSession.setPortion).
 Future<bool> startFollow(BuildContext context, Object owner, int g, int word0,
-    {bool strict = false}) async {
+    {bool strict = false, ((int, int), (int, int))? portion}) async {
   final s = SettingsScope.of(context);
   final l = context.l10n;
   final messenger = ScaffoldMessenger.maybeOf(context);
@@ -114,7 +115,7 @@ Future<bool> startFollow(BuildContext context, Object owner, int g, int word0,
   session.keepRecordings = s.followKeep;
   session.hiding = strict;
   session.strict = strict && s.followStrict;
-  await session.start(model, g, word0);
+  await session.start(model, g, word0, portion: portion);
   if (session.status.value == FollowStatus.failed) {
     messenger?.showSnackBar(SnackBar(
       persist: false,
@@ -357,7 +358,9 @@ class _ModelSheetState extends State<_ModelSheet> {
 
 /// The tool's options: the model (High or Low, a folder, removing it),
 /// what's heard, and what it is.
-void showFollowOptions(BuildContext context, BuildContext anchor, AxisDirection side) {
+/// [top]: what comes first (memorizing: how many times each āyah).
+void showFollowOptions(BuildContext context, BuildContext anchor, AxisDirection side,
+    {Widget Function(BuildContext pop)? top}) {
   final s = SettingsScope.of(context);
   showToolPopover<void>(context, anchor: anchor, side: side, builder: (pop) {
     final l = pop.l10n;
@@ -388,6 +391,7 @@ void showFollowOptions(BuildContext context, BuildContext anchor, AxisDirection 
           return SingleChildScrollView(
             padding: const EdgeInsets.symmetric(vertical: 6),
             child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              if (top != null) ...[top(pop), const Divider(height: 8)],
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 6, 16, 2),
                 child: Text(l.followModel,
@@ -826,7 +830,7 @@ class FollowStrip extends StatelessWidget {
     final l = context.l10n;
     final session = FollowSession.instance;
     return ListenableBuilder(
-      listenable: Listenable.merge([session.status, session.micProblem]),
+      listenable: Listenable.merge([session.status, session.micProblem, session.rounds]),
       builder: (context, _) {
         final st = session.status.value, pr = session.micProblem.value;
         if (st == FollowStatus.off || st == FollowStatus.failed) return const SizedBox.shrink();
@@ -841,6 +845,20 @@ class FollowStrip extends StatelessWidget {
                     FollowStatus.paused => l.followPaused,
                     _ => l.followStarting,
                   };
+        // One portion, again and again: how many times so far.
+        final times = session.portion == null || pr != null
+            ? null
+            : Padding(
+                padding: const EdgeInsetsDirectional.only(start: 6),
+                child: Text(
+                    session.roundTarget > 0
+                        ? '${session.rounds.value}/${session.roundTarget}'
+                        : '${session.rounds.value}',
+                    key: const ValueKey('follow-rounds'),
+                    textDirection: TextDirection.ltr,
+                    style: uiStyle(context,
+                        size: dense ? 12 : 13, weight: FontWeight.w800, color: accent)),
+              );
         if (dense) {
           return Padding(
             key: const ValueKey('follow-strip'),
@@ -855,6 +873,7 @@ class FollowStrip extends StatelessWidget {
                       style: uiStyle(context,
                           size: 12, weight: FontWeight.w700, color: pr == null ? ink : warn)),
                 ),
+                ?times,
               ]),
               const SizedBox(height: 4),
               if (pr != null)
@@ -890,6 +909,7 @@ class FollowStrip extends StatelessWidget {
                   style: uiStyle(context,
                       size: 12.5, weight: FontWeight.w700, color: pr == null ? ink : warn)),
             ),
+            ?times,
             if (pr != null)
               TextButton(
                 style: TextButton.styleFrom(

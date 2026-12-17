@@ -61,6 +61,10 @@ class FakeEngine implements FollowEngine {
   bool strict = false;
   @override
   void setStrict(bool on) => strict = on;
+  final portions = <(int, int)?>[];
+  @override
+  void setPortion((int, int)? words, {bool goOn = false}) => portions.add(words);
+
 
   @override
   Future<void> stop() async => listening = false;

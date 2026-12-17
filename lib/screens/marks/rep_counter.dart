@@ -8,24 +8,29 @@ import '../../core/l10n.dart';
 import '../../core/marks/marks_model.dart';
 import '../../core/marks/marks_store.dart';
 import '../../core/settings.dart';
+import '../../core/follow/follow_session.dart' show kFollowSupported;
 import '../../core/theme.dart';
+import '../../ui/app_icons.dart';
+import '../../ui/repeat_number.dart';
+import 'review_listen.dart';
+
+export 'review_listen.dart' show canCountReps;
 
 /// The targets offered for moving on by itself (0: off).
 const kRepTargets = [0, 3, 5, 7, 10];
-
-/// Whether [m]'s repetitions can be counted here (not by a checker).
-bool canCountReps(MarksStore store, Mark m) => store.book(m.bookId)?.myRole.canMark ?? true;
 
 Timer? _moveOn;
 
 /// One more repetition of [m] (the ring's tap, or Enter). At the target
 /// ([AppSettings.reviewRepTarget]), [onTarget] a moment later, if [stillOn]
-/// says it's still the one shown.
+/// says it's still the one shown. Counting by ear ([listen]), the round's
+/// count is what reaches it.
 void countRep(MarksStore store, Mark m, AppSettings? s,
-    {VoidCallback? onTarget, bool Function()? stillOn}) {
+    {VoidCallback? onTarget, bool Function()? stillOn, ReviewListen? listen}) {
   if (!canCountReps(store, m)) return;
   store.addRep(m);
   if (s?.haptics ?? true) HapticFeedback.selectionClick();
+  if (listen?.on ?? false) return listen!.tap(1);
   final target = s?.reviewRepTarget ?? 0;
   if (target > 0 && store.repsOf(m).today == target) {
     // A moment to see the ring full, then on.
@@ -37,8 +42,10 @@ void countRep(MarksStore store, Mark m, AppSettings? s,
 }
 
 /// One fewer today (Shift+Enter), if there were any.
-void uncountRep(MarksStore store, Mark m) {
-  if (canCountReps(store, m) && store.repsOf(m).today > 0) store.addRep(m, by: -1);
+void uncountRep(MarksStore store, Mark m, {ReviewListen? listen}) {
+  if (!canCountReps(store, m) || store.repsOf(m).today <= 0) return;
+  store.addRep(m, by: -1);
+  listen?.tap(-1);
 }
 
 /// Reviewing: how many times [mark] has been recited over today — a tap
@@ -51,6 +58,9 @@ class RepCounter extends StatefulWidget {
   final Mark? mark;
   final Color ink, sub, accent;
   final VoidCallback? onTarget;
+
+  /// Counting by ear: the ring shows this round, under a microphone.
+  final ReviewListen? listen;
   final double size;
   const RepCounter({
     super.key,
@@ -60,6 +70,7 @@ class RepCounter extends StatefulWidget {
     required this.sub,
     required this.accent,
     this.onTarget,
+    this.listen,
     this.size = 40,
   });
 
@@ -78,7 +89,8 @@ class _RepCounterState extends State<RepCounter> {
     if (m == null) return;
     // Moved on by hand meanwhile (another mark, or gone): not on from it.
     countRep(widget.store, m, s,
-        onTarget: widget.onTarget, stillOn: () => mounted && widget.mark?.id == m.id);
+        onTarget: widget.onTarget, stillOn: () => mounted && widget.mark?.id == m.id,
+        listen: widget.listen);
   }
 
   Future<void> _menu(BuildContext context, AppSettings? s) async {
@@ -96,6 +108,15 @@ class _RepCounterState extends State<RepCounter> {
       position: RelativeRect.fromLTRB(at.dx, at.dy, overlay.size.width - at.dx - box.size.width,
           overlay.size.height - at.dy),
       items: [
+        if (widget.listen != null && kFollowSupported) ...[
+          CheckedPopupMenuItem<Object>(
+            key: const ValueKey('rep-listen'),
+            value: 'listen',
+            checked: widget.listen!.on,
+            child: Text(l.rpListen),
+          ),
+          const PopupMenuDivider(),
+        ],
         PopupMenuItem<Object>(
             key: const ValueKey('rep-less'),
             value: 'less',
@@ -116,13 +137,28 @@ class _RepCounterState extends State<RepCounter> {
               checked: n == target,
               child: Text(n == 0 ? l.rpTargetOff : l.rpTargetN(n)),
             ),
+          CheckedPopupMenuItem<Object>(
+            key: const ValueKey('rep-target-other'),
+            value: 'other',
+            checked: !kRepTargets.contains(target),
+            child: Text(kRepTargets.contains(target)
+                ? l.rpOther
+                : '${l.rpOther} (${l.rpTargetN(target)})'),
+          ),
         ],
       ],
     );
     if (v == 'less') {
-      widget.store.addRep(m, by: -1);
+      uncountRep(widget.store, m, listen: widget.listen);
     } else if (v == 'reset') {
       widget.store.resetRepsToday(m);
+      widget.listen?.reset();
+    } else if (v == 'listen') {
+      if (context.mounted) await widget.listen?.toggle(context);
+    } else if (v == 'other' && s != null) {
+      if (!context.mounted) return;
+      final n = await askRepeatNumber(context, now: target == 0 ? null : target);
+      if (n != null) s.update(() => s.reviewRepTarget = n);
     } else if (v is int && s != null) {
       s.update(() => s.reviewRepTarget = v);
     }
@@ -134,6 +170,8 @@ class _RepCounterState extends State<RepCounter> {
     final m = widget.mark;
     final (:today, :total) = m == null ? (today: 0, total: 0) : widget.store.repsOf(m);
     final target = s?.reviewRepTarget ?? 0;
+    final hears = widget.listen?.on ?? false;
+    final shown = hears ? widget.listen!.round : today;
     final can = _canCount;
     final colour = m == null ? widget.sub.withValues(alpha: .5) : widget.ink;
     return Tooltip(
@@ -148,19 +186,25 @@ class _RepCounterState extends State<RepCounter> {
           dimension: widget.size,
           child: CustomPaint(
             painter: _Ring(
-              progress: target > 0 ? math.min(1, today / target) : 0,
+              progress: target > 0 ? math.min(1, shown / target) : 0,
               track: widget.sub.withValues(alpha: .3),
               fill: widget.accent,
             ),
             child: Center(
-              child: Text(
-                target > 0 ? '$today/$target' : '$today',
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+              if (hears)
+                Icon(AppIcons.mic,
+                    key: const ValueKey('rep-mic'), size: 11, color: widget.accent),
+              Text(
+                target > 0 ? '$shown/$target' : '$shown',
                 key: const ValueKey('rep-count'),
                 style: uiStyle(context,
-                    size: target > 0 && target >= 10 ? 11 : 13.5,
+                    size: target > 0 && target >= 10 ? 11 : (hears ? 11.5 : 13.5),
                     weight: FontWeight.w700,
-                    color: today > 0 ? widget.accent : colour),
+                    height: hears ? 1.1 : null,
+                    color: shown > 0 ? widget.accent : colour),
               ),
+              ]),
             ),
           ),
         ),

@@ -83,7 +83,7 @@ extension _HifzChrome on _MushafPageScreenState {
                   c.maxWidth * (_script == 'indopak' ? .01 : .025),
                   2,
                   c.maxWidth * (_script == 'indopak' ? .01 : .025),
-                  _memoFollow || _exportPick != null ? 2 + _kOverBarRoom : 2),
+                  _memoFollow || _reviewHears || _exportPick != null ? 2 + _kOverBarRoom : 2),
               // The line keeps its place; the view switch sits in it, between
               // the page number and the juzʼ (unless a tool's bar hides it).
               head: (page, _) => RepaintBoundary(
@@ -285,7 +285,7 @@ extension _HifzChrome on _MushafPageScreenState {
               // kept under the page, over the bar; on its side beside the
               // pages, at the top of the bar's panel (see _hifzSlot). With the
               // bar under the pages, at the top of the pages.
-              if (_memoFollow && !(layout.landscape && layout.slotAxis == Axis.vertical))
+              if ((_memoFollow || _reviewHears) && !(layout.landscape && layout.slotAxis == Axis.vertical))
                 Positioned(
                   top: layout.landscape ? layout.pager.top + 6 : null,
                   bottom: layout.landscape
@@ -872,9 +872,10 @@ extension _HifzChrome on _MushafPageScreenState {
       DockItem(
         icon: AppIcons.mic,
         tooltip: _tip(l.followTitle, KeyAction.follow),
-        selected: _following || _memoFollow,
+        selected: _following || _memoFollow || _reviewHears,
         onTap: (_) => _hifzFollow(),
-        onOptions: (b) => showFollowOptions(context, b, side),
+        onOptions: (b) => showFollowOptions(context, b, side,
+            top: _memorizing ? (_) => VerseRepeatChoice(onChanged: _memoRepeatChanged) : null),
       ),
     ];
   }
@@ -1008,7 +1009,19 @@ extension _HifzChrome on _MushafPageScreenState {
         bar,
       ]);
     }
-    if (_reviewing) return _reviewBar(paper, axis: axis);
+    if (_reviewing) {
+      final bar = _reviewBar(paper, axis: axis);
+      if (!vertical || !_reviewHears) return bar;
+      return Column(mainAxisSize: MainAxisSize.min, children: [
+        FollowStrip(
+            dense: true,
+            ink: paper.ink,
+            sub: paper.sub,
+            accent: paper.id == 'mono' ? paper.ink : paper.acc),
+        const SizedBox(height: 6),
+        bar,
+      ]);
+    }
     if (_marking.active) {
       return _markingBar(paper, axis: axis, tools: _markTools(paper));
     }
@@ -1146,6 +1159,8 @@ extension _HifzChrome on _MushafPageScreenState {
         _memoEndSeen = m.revealedEnd;
         final (g, w) = MushafRepo.tokenAt(_script, m.nextHiddenWord);
         FollowSession.instance.setPosition(g, w < 0 ? 0 : w);
+        final times = SettingsScope.of(context).memorizeRepeat;
+        if (times != 0) MemorizeRepeat.apply(m, times);
         _followSetView();
       }
     }
@@ -1547,6 +1562,7 @@ extension _HifzChrome on _MushafPageScreenState {
           const Divider(height: 8),
           // Revealing as you recite: whether it stays on the āyah.
           const FollowStrictSwitch(),
+          VerseRepeatChoice(onChanged: _memoRepeatChanged),
         ],
       ]);
     });

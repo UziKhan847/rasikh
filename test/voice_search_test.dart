@@ -34,6 +34,10 @@ class _Engine implements FollowEngine {
 
   @override
   void setStrict(bool on) {}
+  final portions = <(int, int)?>[];
+  @override
+  void setPortion((int, int)? words, {bool goOn = false}) => portions.add(words);
+
   @override
   Future<void> stop() async => listening = false;
   @override

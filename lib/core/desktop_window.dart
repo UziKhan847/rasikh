@@ -9,7 +9,7 @@ import 'package:window_manager/window_manager.dart' as wm;
 /// The app's window on a computer: fullscreen, its title, and coming back the
 /// size and in the place it was left. Does nothing elsewhere.
 ///
-/// (window_manager 0.6's own API: the app's window is a [wm.Window], its
+/// (window_manager's own API: the app's window is a [wm.Window], its
 /// size, place, title and fullscreen are properties of it, and its moves
 /// and resizes are events.)
 class DesktopWindow {
