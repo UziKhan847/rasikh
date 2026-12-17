@@ -101,6 +101,20 @@ void main() {
       expect(sajdah, 15);
     });
 
+    test('a word is on one line: 13:37\'s بعد and ما, and all the rest', () {
+      for (final atlas in [high, low]) {
+        // (The tallest words are a little taller than a line.)
+        final most = 13.476 * atlas.pxPerMm * 1.35;
+        for (var p = 3; p <= 604; p++) {
+          for (final r in atlas.reader.page(p).sprites) {
+            if ((r.id >> 16) & 0xF == 0) {
+              expect(r.height, lessThan(most), reason: '${atlas.tier} p.$p ${r.id}');
+            }
+          }
+        }
+      }
+    });
+
     test('15 lines a page (the opening pages 8), each word on its line', () {
       for (var p = 3; p <= 604; p++) {
         expect(MushafRepo.pageSync(kBahrainiPrint, p)!.length, 15, reason: 'p.$p');

@@ -55,11 +55,11 @@ EDITIONS = {
                 layout='assets/quran/mushaf_n_layout.json', px=13.6, pitch=205.875),
     # The Bahraini muṣḥaf (ʿUthmān Ṭāhā's, after the 1422): 5 px a PDF point.
     # All its pages are in bahrainy_mushaf_files.zip (BH_SVGS: where that is);
-    # the corrected ones, over them, in bahrainy_fixed.zip.
+    # the corrected ones, over them, in bahrainy_files.zip.
     'bahraini': dict(id='bahraini', root=os.environ.get('BH_ROOT', 'assets/quran/bahraini'),
                      svgs=os.environ.get('BH_SVGS', 'docs/bahrainy_mushaf_files.zip'), inner='svgs.zip',
                      prefix='svg/', fixed=None,
-                     over=('docs/bahrainy_fixed.zip', 'bahraini_fixed_svgs.zip'),
+                     over=('docs/bahrainy_files.zip', 'bahraini_fixed_svgs/'),
                      layout=os.environ.get('BH_LAYOUT', 'assets/quran/mushaf_b_layout.json'),
                      px=5 * 72 / 25.4, pitch=191.0),
 }
@@ -84,11 +84,13 @@ def unpack(c):
 # print word's token words, first and last, 0-based.
 #  - 13:37: بعدما is one word in the print, two tokens.
 #  - 37:130: إل ياسين is two words in the print, one token.
-#  (New Madani's words are the app's tokens, one for one.)
+#  (The second is the Bahraini print's too. New Madani's words are the app's tokens, one for one.)
 WORD_MAP = {
     (13, 37): [[i, i] for i in range(7)] + [[7, 8]] + [[i, i] for i in range(9, 20)],
     (37, 130): [[0, 0], [1, 1], [2, 2], [2, 2]],
-} if ED['id'] == 'oldmadani' else {}
+} if ED['id'] in ('oldmadani', 'bahraini') else {}
+if ED['id'] == 'bahraini':
+    del WORD_MAP[(13, 37)]  # (two words again: see svg_order)
 
 def read_manifest(path):
     d = open(path, 'rb').read()
@@ -114,11 +116,11 @@ def svg_text(z, page):
         return open(fixed, encoding='utf8', errors='ignore').read()
     if 'over' in ED:
         if 'over_zip' not in ED:
-            outer, inner = ED['over']
-            ED['over_zip'] = zipfile.ZipFile(io.BytesIO(zipfile.ZipFile(outer).read(inner)))
+            ED['over_zip'] = zipfile.ZipFile(ED['over'][0])
             ED['over_names'] = set(ED['over_zip'].namelist())
-        if f"{ED['prefix']}{page}.svg" in ED['over_names']:
-            z = ED['over_zip']
+        name = f"{ED['over'][1]}{ED['prefix']}{page}.svg"
+        if name in ED['over_names']:
+            return ED['over_zip'].read(name).decode('utf8', 'ignore')
     return z.read(f"{ED['prefix']}{page}.svg").decode('utf8', 'ignore')
 
 
@@ -140,7 +142,14 @@ def svg_order(z, page):
         elif rest.startswith('E_'):
             out.append((su, ve, END, 0))
         elif (w := re.match(r'w(\d+)_', rest)):
-            out.append((su, ve, WORD, int(w[1])))
+            n = int(w[1])
+            # The Bahraini files' بعدما, over two lines: divided again in its
+            # atlases (tool/split_bahraini_words.py), so here too.
+            if ED['id'] == 'bahraini' and (su, ve) == (13, 37) and n >= 8:
+                if n == 8:
+                    out.append((su, ve, WORD, 8))
+                n += 1
+            out.append((su, ve, WORD, n))
         elif (q := re.match(r'qf(\d+)_', rest)):
             out.append((su, ve, WAQF, int(q[1])))
         elif re.match(r'd\d+LN_', rest):
