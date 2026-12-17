@@ -216,32 +216,38 @@ extension _HifzChrome on _MushafPageScreenState {
               // the line stays as it is. The page's bookmark just left of where
               // its number is, below.
               if (switchInBand) ...[
-                Positioned(
-                  top: 0,
-                  height: pad.top,
-                  left: pad.left + 12,
-                  child: Center(
-                    child: Row(mainAxisSize: MainAxisSize.min, spacing: 6, children: [
-                      ?_profileChip(paper),
-                      ..._textChips(paper, s),
-                    ]),
+                if (_profileChip(paper) case final chip?)
+                  Positioned(
+                    top: 0,
+                    height: pad.top,
+                    left: pad.left + 12,
+                    child: Center(child: chip),
                   ),
-                ),
                 Positioned(
                   top: 0,
                   height: pad.top,
                   right: c.maxWidth / 2 + _kPageNumberHalf,
                   child: Center(child: _bookmarkChip(paper, _pendingPage ?? _page)),
                 ),
-                // The print's toggle (1405's colours, Indo-Pak's margins), across
-                // the camera from the bookmark.
-                if (_tajwidInBand)
-                  Positioned(
-                    top: 0,
-                    height: pad.top,
-                    left: c.maxWidth / 2 + _kPageNumberHalf,
-                    child: Center(child: _printChip(paper, s)),
+                // Across the camera from the bookmark: the print's toggle
+                // (1405's colours, Indo-Pak's margins), or a generated page's
+                // colours and then its arrows.
+                Positioned(
+                  top: 0,
+                  height: pad.top,
+                  left: c.maxWidth / 2 + _kPageNumberHalf,
+                  child: Center(
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      textDirection: TextDirection.ltr,
+                      spacing: 6,
+                      children: [
+                        if (_tajwidInBand) _printChip(paper, s),
+                        ..._textChips(paper, s),
+                      ],
+                    ),
                   ),
+                ),
               ],
               if (layout.landscape || switchInBand)
                 Positioned(
@@ -757,9 +763,8 @@ extension _HifzChrome on _MushafPageScreenState {
         key: const ValueKey('tajwid-chip'),
       );
 
-  /// A generated page's toggles, beside the account as in the Reader: the
-  /// tajwīd colours and the connection arrows (a print has its own,
-  /// [_printChip]).
+  /// A generated page's toggles: the tajwīd colours and the connection
+  /// arrows (a print has its own, [_printChip]).
   List<Widget> _textChips(MushafPaper paper, AppSettings s) => [
         if (!isOriginalScript(_script)) ...[
           _tajwidChip(paper, s),

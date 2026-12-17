@@ -229,7 +229,7 @@ void main() {
     ('landscape', const Size(845, 411), 0.0),
     ('landscape, small', const Size(640, 360), 0.0),
   ]) {
-    testWidgets('a generated page, $name: the tajwīd and arrows toggles by the account',
+    testWidgets('a generated page, $name: the tajwīd and arrows toggles up top',
         (tester) async {
       final (s, _, _, m) = await pump(tester, size: size, top: top);
       final dir = Platform.environment['SHOTS'];
@@ -242,6 +242,14 @@ void main() {
       ].map((k) => tester.getRect(find.byKey(k).first)).toList();
       for (var i = 1; i < others.length; i++) {
         expect(others[i].overlaps(others[i - 1]), isFalse);
+      }
+      if (top > 0) {
+        // Right of the camera, as Madani 1405's; the arrows right of it.
+        final colours = tester.getRect(find.byKey(tajwid));
+        final arrows = tester.getRect(find.byKey(wasl));
+        expect(colours.left, closeTo(size.width / 2 + 22, 1));
+        expect(arrows.left, greaterThan(colours.right));
+        expect(arrows.right, lessThan(tester.getRect(find.byType(ReaderViewSwitch)).left));
       }
       final was = s.mushafTajwid;
       await tester.tap(find.byKey(tajwid));
