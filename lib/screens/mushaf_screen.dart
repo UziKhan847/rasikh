@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart' show RenderProxyBox, RendererBinding;
+import 'package:flutter/rendering.dart' show RenderProxyBox;
 import 'package:flutter/scheduler.dart' show SchedulerBinding;
 import 'package:flutter/services.dart';
 
@@ -347,7 +347,7 @@ class _MushafPageScreenState extends State<MushafPageScreen>
   void _followJumpL() => _onFollowJump();
   void _followStatusL() => _onFollowStatus();
 
-  /// The Hifẓ home's zoom: on, the pages pinch and pan and don't swipe
+  /// The Hifẓ home zoomed: the pages pan and don't swipe, until back at 1×
   /// (see [MushafZoom]); the pager keeps its place by [_pagerKey] as zoom
   /// wraps it.
   bool _zoom = false;
@@ -361,9 +361,6 @@ class _MushafPageScreenState extends State<MushafPageScreen>
   /// its tear-offs are equal, so the page memo keeps the page.
   Widget _wideHead(int page, double width) => _hifzWideHead(page, width);
 
-  /// Zoom just turned on by touch: how it works, a moment over the page.
-  bool _zoomHint = false;
-  Timer? _zoomHintTimer;
   final _pagerKey = GlobalKey();
 
   /// The Hifẓ home on its side: the dock on the left (camera on the right),
@@ -1664,7 +1661,6 @@ class _MushafPageScreenState extends State<MushafPageScreen>
     PackUpdates.instance.installed.removeListener(_packUpdated);
     _recitedTick.dispose();
     _zoomCtrl.dispose();
-    _zoomHintTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     displayRotationChanges.removeListener(_rotationChanged);
     disposeRecitationTracking();

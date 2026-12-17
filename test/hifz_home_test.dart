@@ -117,7 +117,7 @@ void main() {
     expect(find.text('Tap a circle to start; hold it for options'), findsOneWidget);
     await fan(tester);
     expect(find.byTooltip('Index'), findsOneWidget, reason: 'in the row, not the fan');
-    for (final t in ['View', 'Arabic script: Madani 1422', 'Theme', 'Zoom',
+    for (final t in ['View', 'Arabic script: Madani 1422', 'Theme',
         'Export', 'History', 'Settings']) {
       expect(find.byTooltip(t), findsOneWidget, reason: t);
     }

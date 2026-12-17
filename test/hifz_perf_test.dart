@@ -24,6 +24,24 @@ import 'test_support.dart';
 /// the pages keep their place and size and aren't rebuilt; a mark repaints
 /// its own page's lines and rebuilds nothing; an unrelated setting leaves
 /// the pages be. (Landscape used to resize both pages for a tool's row.)
+/// Two fingers [from] either side of [mid], moved to [to] either side.
+Future<void> pinch(WidgetTester tester, Offset mid, double from, double to) async {
+  final a = await tester.startGesture(mid.translate(-from, 0), pointer: 11);
+  await tester.pump(const Duration(milliseconds: 30));
+  final b = await tester.startGesture(mid.translate(from, 0), pointer: 12);
+  for (var i = 0; i < 12; i++) {
+    await a.moveBy(Offset(-(to - from) / 12, 0));
+    await b.moveBy(Offset((to - from) / 12, 0));
+    await tester.pump(const Duration(milliseconds: 16));
+  }
+  await tester.pump(const Duration(milliseconds: 200));
+  await a.up();
+  await b.up();
+  for (var i = 0; i < 8; i++) {
+    await tester.pump(const Duration(milliseconds: 60));
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -390,24 +408,6 @@ void main() {
       }
       expect(turned, isTrue, reason: 'at its foot, the next page');
     });
-
-    testWidgets('with a finger the Zoom button is there; a mouse has no need of it',
-        (tester) async {
-      await pump(tester, const Size(393, 852));
-      await tester.tap(find.byTooltip('More'));
-      await settle(tester);
-      expect(find.byTooltip('Zoom'), findsOneWidget);
-      await tester.tapAt(const Offset(5, 5));
-      await settle(tester);
-      final mouse = TestPointer(1, PointerDeviceKind.mouse);
-      await tester.sendEventToBinding(mouse.addPointer(location: mid));
-      await tester.sendEventToBinding(mouse.hover(mid));
-      addTearDown(() async => tester.sendEventToBinding(mouse.removePointer()));
-      await tester.pump();
-      await tester.tap(find.byTooltip('More'));
-      await settle(tester);
-      expect(find.byTooltip('Zoom'), findsNothing);
-    });
   });
 
   for (final (name, size) in [('portrait', const Size(393, 852)), ('landscape', const Size(914, 412))]) {
@@ -417,26 +417,26 @@ void main() {
       final mid = Offset(size.width / 2, size.height / 2);
       final before = pageAt(tester, mid);
       expect(find.byTooltip('Exit zoom'), findsNothing);
-      await tester.tap(find.byTooltip('More'));
-      await settle(tester);
-      await tester.tap(find.byTooltip('Zoom'));
-      await settle(tester);
-      expect(find.byType(InteractiveViewer), findsOneWidget);
-      expect(find.byTooltip('More'), findsOneWidget);
-      expect(find.byTooltip('Zoom'), findsNothing, reason: 'the fan is shut');
-      final exit = tester.getRect(find.byTooltip('Exit zoom'));
-      expect(exit.top, lessThan(size.height * .2), reason: 'at the top');
-      if (size.width < size.height) {
-        // In the line: the sūrah, this, the page number. It stays put zoomed.
+      // The line above the page, before it's zoomed with it.
+      final portrait = size.width < size.height;
+      Rect? number, name;
+      if (portrait) {
         final page = tester.widget<MushafPageScreen>(find.byType(MushafPageScreen)).startPage;
-        final number = tester.getRect(find.text('$page').first);
-        expect(exit.right, lessThanOrEqualTo(number.left + 8), reason: 'before the page number');
-        expect(exit.center.dy, closeTo(number.center.dy, 8), reason: 'on its line');
+        number = tester.getRect(find.text('$page').first);
         final meta = (await tester.runAsync(QuranRepo.meta))!;
         final surah = MushafRepo.firstVerseOfPage('uthmani', page).$1;
-        final name = meta.firstWhere((m) => m.n == surah).tname;
-        expect(tester.getRect(find.text(name).first).right, lessThanOrEqualTo(exit.left),
-            reason: 'after the sūrah');
+        name = tester.getRect(find.text(meta.firstWhere((m) => m.n == surah).tname).first);
+      }
+      await pinch(tester, mid, 60, 120);
+      expect(find.byType(InteractiveViewer), findsOneWidget);
+      expect(find.byTooltip('More'), findsOneWidget);
+      final exit = tester.getRect(find.byTooltip('Exit zoom'));
+      expect(exit.top, lessThan(size.height * .2), reason: 'at the top');
+      if (portrait) {
+        // In the line: the sūrah, this, the page number. It stays put zoomed.
+        expect(exit.right, lessThanOrEqualTo(number!.left + 8), reason: 'before the page number');
+        expect(exit.center.dy, closeTo(number.center.dy, 8), reason: 'on its line');
+        expect(name!.right, lessThanOrEqualTo(exit.left), reason: 'after the sūrah');
       }
 
       await tester.tap(find.byTooltip('Exit zoom'));
@@ -450,28 +450,78 @@ void main() {
     });
   }
 
-  testWidgets('zoom stops the swipe for the pinch; off again, it swipes',
+  testWidgets('two fingers zoom with nothing turned on; one swipes, but not while zoomed',
       (tester) async {
     await pump(tester, const Size(393, 852));
     const mid = Offset(196, 400);
+    double scale() => tester
+        .widget<InteractiveViewer>(find.byType(InteractiveViewer))
+        .transformationController!
+        .value
+        .getMaxScaleOnAxis();
     final before = pageAt(tester, mid);
-    // In the ⋯ fan.
     await tester.tap(find.byTooltip('More'));
     await settle(tester);
-    await tester.tap(find.byTooltip('Zoom'));
+    expect(find.byTooltip('Zoom'), findsNothing, reason: 'no button for it');
+    await tester.tapAt(const Offset(5, 5));
     await settle(tester);
-    expect(find.byType(InteractiveViewer), findsOneWidget);
-    await tester.flingFrom(const Offset(80, 400), const Offset(300, 0), 2000);
-    await settle(tester);
+
+    // In one go, the fingers never lifted: twice as far apart, twice the size.
+    await pinch(tester, mid, 60, 120);
+    expect(scale(), closeTo(2, .1));
+    expect(pageAt(tester, mid), before);
+    expect(find.byType(BottomSheet), findsNothing, reason: 'nor a word tapped or held');
+
+    // Zoomed: a finger moves the page, never turns it, to its edge and on.
+    for (var i = 0; i < 3; i++) {
+      await tester.flingFrom(const Offset(80, 400), const Offset(300, 0), 2000);
+      await settle(tester);
+    }
     expect(pageAt(tester, mid), before, reason: 'zoomed, a swipe turned the page');
-    await tester.tap(find.byTooltip('More'));
-    await settle(tester);
-    await tester.tap(find.byTooltip('Zoom'));
-    await settle(tester);
+    expect(scale(), closeTo(2, .1));
+
+    // Pinched back: the page's own size, and it swipes again.
+    await pinch(tester, mid, 130, 50);
     expect(find.byType(InteractiveViewer), findsNothing);
+    expect(find.byTooltip('Exit zoom'), findsNothing);
     await tester.flingFrom(const Offset(80, 400), const Offset(300, 0), 2000);
     await settle(tester);
     expect(pageAt(tester, mid), isNot(before));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a pinch in and back in one go leaves the page as it was; a second finger '
+      'in a swipe doesn\'t zoom', (tester) async {
+    await pump(tester, const Size(393, 852));
+    const mid = Offset(196, 400);
+    final before = pageAt(tester, mid);
+    final a = await tester.startGesture(mid.translate(-50, 0), pointer: 21);
+    final b = await tester.startGesture(mid.translate(50, 0), pointer: 22);
+    for (final d in [30.0, 30.0, -30.0, -30.0]) {
+      await a.moveBy(Offset(-d, 0));
+      await b.moveBy(Offset(d, 0));
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    await a.up();
+    await b.up();
+    await settle(tester);
+    expect(find.byType(InteractiveViewer), findsNothing);
+    expect(pageAt(tester, mid), before);
+
+    final one = await tester.startGesture(const Offset(80, 400), pointer: 23);
+    for (var i = 0; i < 8; i++) {
+      await one.moveBy(const Offset(33, 0));
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    final two = await tester.startGesture(const Offset(80, 500), pointer: 24);
+    await one.moveBy(const Offset(40, 0));
+    await tester.pump(const Duration(milliseconds: 16));
+    expect(find.byType(InteractiveViewer), findsNothing);
+    await two.up();
+    await one.up();
+    await settle(tester);
+    expect(pageAt(tester, mid), isNot(before), reason: 'still a swipe');
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('a desktop: Ctrl and the wheel zoom, Esc goes back', (tester) async {

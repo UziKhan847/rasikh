@@ -7,13 +7,12 @@ import 'package:flutter/services.dart';
 import '../../core/keymap.dart';
 import '../../core/settings.dart';
 
-/// The pages, zoomable. Off, they're just the pages (swiped as ever). On
-/// ([active]: the dock's zoom, which also stops the swipe), two fingers
-/// pinch and one pans; a mouse wheel pans too, and a trackpad pinches.
+/// The pages, zoomable. At their own size they're just the pages: one finger
+/// swipes them, and two pinch. Zoomed ([active], which also stops the swipe),
+/// one finger pans; a mouse wheel pans too, and a trackpad pinches.
 ///
-/// With a mouse no mode is needed: Ctrl (⌘) and the wheel zoom about the
-/// pointer from anywhere, turning zoom on ([onActive]) and — back at 1× —
-/// off again.
+/// No mode to turn on: a pinch, or Ctrl (⌘) and the wheel about the pointer,
+/// turns zoom on ([onActive]) and — back at 1× — off again.
 class MushafZoom extends StatefulWidget {
   final bool active;
   final ValueChanged<bool> onActive;
@@ -73,6 +72,47 @@ class _MushafZoomState extends State<MushafZoom> {
     _t.value = _clamp(next, box.size);
     final zoomed = _t.value.getMaxScaleOnAxis() > 1.001;
     if (zoomed != widget.active) widget.onActive(zoomed);
+  }
+
+  // ── two fingers on the page at its own size ──
+
+  /// Moved by [by] and zoomed by [f] about [global]. Zoom goes on once
+  /// there's some, and stays on until the fingers lift ([_onLift]).
+  void _pinchBy(Offset by, Offset global, double f) {
+    final box = context.findRenderObject() as RenderBox?;
+    if (box == null) return;
+    final at = box.globalToLocal(global);
+    final now = _t.value.getMaxScaleOnAxis();
+    f = (now * f).clamp(1.0, MushafZoom.maxScale) / now;
+    _t.value = _clamp(
+      Matrix4.identity()
+        ..translateByDouble(at.dx, at.dy, 0, 1)
+        ..scaleByDouble(f, f, 1, 1)
+        ..translateByDouble(by.dx - at.dx, by.dy - at.dy, 0, 1)
+        ..multiply(_t.value),
+      box.size,
+    );
+    if (!widget.active && _t.value.getMaxScaleOnAxis() > 1.001) widget.onActive(true);
+  }
+
+  final _fingers = <int>{};
+
+  /// The last finger lifted: as good as its own size is its own size, and the
+  /// pages swipe again.
+  void _onLift(PointerEvent e) {
+    _panning = false;
+    if (_fingers.remove(e.pointer) && _fingers.isEmpty && _t.value.getMaxScaleOnAxis() < 1.06) {
+      _off();
+    }
+  }
+
+  /// Or a pinch let go of still closing, and come to rest there.
+  void _onZoom() {
+    if (_fingers.isEmpty && _t.value.getMaxScaleOnAxis() <= 1.001) _off();
+  }
+
+  void _off() {
+    if (mounted && widget.active) widget.onActive(false);
   }
 
   void _onSignal(PointerSignalEvent e) {
@@ -148,10 +188,12 @@ class _MushafZoomState extends State<MushafZoom> {
   void initState() {
     super.initState();
     HardwareKeyboard.instance.addHandler(_onKey);
+    _t.addListener(_onZoom);
   }
 
   @override
   void dispose() {
+    _t.removeListener(_onZoom);
     HardwareKeyboard.instance.removeHandler(_onKey);
     super.dispose();
   }
@@ -160,18 +202,35 @@ class _MushafZoomState extends State<MushafZoom> {
   Widget build(BuildContext context) {
     // Inside the viewer, so it's asked before the viewer's own wheel zoom.
     final pages = Listener(
-      onPointerDown: (e) => _panning = widget.active && _isPan(e),
+      onPointerDown: (e) {
+        if (e.kind != PointerDeviceKind.mouse) _fingers.add(e.pointer);
+        _panning = widget.active && _isPan(e);
+      },
       onPointerMove: (e) {
         if (_panning) _panBy(e.delta);
       },
-      onPointerUp: (_) => _panning = false,
-      onPointerCancel: (_) => _panning = false,
+      onPointerUp: _onLift,
+      onPointerCancel: _onLift,
       onPointerSignal: _onSignal,
       onPointerPanZoomStart: (_) => _pinch = 1,
       onPointerPanZoomUpdate: _panZoomUpdate,
       child: widget.child,
     );
-    if (!widget.active) return pages;
+    // Always around them, so a pinch goes on as zoom wraps the pages.
+    return RawGestureDetector(
+      gestures: {
+        PinchRecognizer: GestureRecognizerFactoryWithHandlers<PinchRecognizer>(
+            PinchRecognizer.new,
+            (r) => r
+              // (Zoomed, the viewer has the fingers.)
+              ..enabled = (() => !widget.active)
+              ..onPinch = _pinchBy),
+      },
+      child: widget.active ? _viewer(pages) : pages,
+    );
+  }
+
+  Widget _viewer(Widget pages) {
     return InteractiveViewer(
       transformationController: _t,
       minScale: 1,
@@ -190,6 +249,79 @@ class _MushafZoomState extends State<MushafZoom> {
       ),
     );
   }
+}
+
+/// Two fingers, from the moment the second is down: before either has moved
+/// far enough to be a swipe, and instead of a tap or a hold of the words under
+/// them. One finger is never its own; one that's already swiping stays so.
+class PinchRecognizer extends OneSequenceGestureRecognizer {
+  PinchRecognizer()
+      : super(supportedDevices: const {
+          PointerDeviceKind.touch,
+          PointerDeviceKind.stylus,
+          PointerDeviceKind.invertedStylus,
+        });
+
+  /// Asked as the first finger comes down.
+  bool Function() enabled = () => true;
+
+  /// How far the middle of the fingers moved, where it is (global), and how
+  /// much further apart they are, as a factor.
+  void Function(Offset by, Offset at, double f)? onPinch;
+
+  final _at = <int, Offset>{};
+  bool _pinching = false;
+
+  @override
+  bool isPointerAllowed(PointerDownEvent event) =>
+      (_at.isNotEmpty || enabled()) && super.isPointerAllowed(event);
+
+  @override
+  void addAllowedPointer(PointerDownEvent event) {
+    super.addAllowedPointer(event);
+    _at[event.pointer] = event.position;
+    if (_at.length >= 2) {
+      _pinching = true;
+      resolve(GestureDisposition.accepted);
+    }
+  }
+
+  /// The fingers' middle, and how far from it they are.
+  (Offset, double) _spread() {
+    final mid = _at.values.reduce((a, b) => a + b) / _at.length.toDouble();
+    return (mid, _at.values.fold(0.0, (d, p) => d + (p - mid).distance) / _at.length);
+  }
+
+  @override
+  void handleEvent(PointerEvent event) {
+    if (event is PointerMoveEvent && _at.containsKey(event.pointer)) {
+      final (was, apart) = _spread();
+      _at[event.pointer] = event.position;
+      if (!_pinching) return;
+      final (now, next) = _spread();
+      onPinch?.call(now - was, now, apart > 1 && next > 1 ? next / apart : 1);
+    } else if (event is PointerUpEvent || event is PointerCancelEvent) {
+      if (!_pinching) resolvePointer(event.pointer, GestureDisposition.rejected);
+      _at.remove(event.pointer);
+      stopTrackingPointer(event.pointer);
+    }
+  }
+
+  /// Another's: a swipe under way.
+  @override
+  void rejectGesture(int pointer) {
+    _at.remove(pointer);
+    stopTrackingPointer(pointer);
+  }
+
+  @override
+  void didStopTrackingLastPointer(int pointer) {
+    _pinching = false;
+    _at.clear();
+  }
+
+  @override
+  String get debugDescription => 'pinch';
 }
 
 /// Wins every press of a mouse's middle button outright, so no drag or

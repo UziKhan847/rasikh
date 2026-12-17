@@ -132,20 +132,6 @@ extension _HifzChrome on _MushafPageScreenState {
             );
             return Stack(children: [
               Positioned.fromRect(rect: layout.pager, child: pager!),
-              Positioned(
-                top: layout.pager.top + 8,
-                left: layout.pager.left + 16,
-                right: c.maxWidth - layout.pager.right + 16,
-                child: IgnorePointer(
-                  child: Center(
-                    child: AnimatedOpacity(
-                      opacity: _zoom && _zoomHint ? 1 : 0,
-                      duration: motion(context, const Duration(milliseconds: 250)),
-                      child: _hifzHintPill(paper, context.l10n.hzZoomHint),
-                    ),
-                  ),
-                ),
-              ),
               // Zoomed: one tap out, in the line above the page, between the
               // sūrah and the page number. Over the pager, not in that line,
               // which zooms and pans with the page.
@@ -381,28 +367,6 @@ extension _HifzChrome on _MushafPageScreenState {
     );
   }
 
-  /// The dock's zoom. Touch: the swipe stops and two fingers pinch (a
-  /// word of how, the first times). A mouse: in a little, to drag about
-  /// (Ctrl and the wheel zoom from anywhere, without it).
-  bool get _hasMouse =>
-      isDesktopPlatform() || RendererBinding.instance.mouseTracker.mouseIsConnected;
-
-  void _hifzZoomButton(BuildContext button) {
-    if (_zoom) return _hifzSetZoom(false);
-    _hifzSetZoom(true);
-    final mouse = RendererBinding.instance.mouseTracker.mouseIsConnected;
-    if (mouse) {
-      _hifzZoomBy(1.6);
-    } else {
-      // Over the page rather than as a toast, which would cover the dock.
-      _update(() => _zoomHint = true);
-      _zoomHintTimer?.cancel();
-      _zoomHintTimer = Timer(const Duration(seconds: 3), () {
-        if (mounted) _update(() => _zoomHint = false);
-      });
-    }
-  }
-
   /// Zooms by [f] about the pages' middle (the keyboard's Ctrl + and −).
   void _hifzZoomBy(double f) {
     final box = _pagerKey.currentContext?.findRenderObject() as RenderBox?;
@@ -496,7 +460,6 @@ extension _HifzChrome on _MushafPageScreenState {
   void _hifzSetZoom(bool on) {
     if (!on) {
       _zoomCtrl.value = Matrix4.identity();
-      _zoomHint = false;
     }
     if (on != _zoom) _update(() => _zoom = on);
   }
@@ -916,7 +879,7 @@ extension _HifzChrome on _MushafPageScreenState {
     ];
   }
 
-  /// The ⋯ fan: View · Script · Theme · (Pages) · Zoom · Practice ·
+  /// The ⋯ fan: View · Script · Theme · (Pages) · Practice ·
   /// Export · History · Profile · Settings. Its popovers open from ⋯.
   List<DockItem> _hifzFanItems(BuildContext context, AppSettings s,
       MushafPaper paper, AxisDirection side, {bool landscape = false}) {
@@ -968,16 +931,6 @@ extension _HifzChrome on _MushafPageScreenState {
             onTap: fold((_) => _toggleTwoPages(s)),
             onOptions: fold((b) => _hifzPagesOptions(b, side, s)),
           );
-    // A finger's zoom needs turning on (it would swipe the page); a mouse's
-    // doesn't (Ctrl and the wheel, from anywhere).
-    final zoom = _hasMouse
-        ? null
-        : DockItem(
-            icon: AppIcons.zoom,
-            tooltip: l.hzZoom,
-            selected: _zoom,
-            onTap: fold(_hifzZoomButton),
-          );
     final export = store == null
         ? null
         : DockItem(
@@ -1011,10 +964,10 @@ extension _HifzChrome on _MushafPageScreenState {
     // doesn't all fit.
     return useDesktop(context)
         ? [
-            ?pages, theme, dark, view, script, ?zoom, ?export, history, ?profile, settings,
+            ?pages, theme, dark, view, script, ?export, history, ?profile, settings,
           ]
         : [
-            view, script, theme, dark, ?pages, ?zoom, ?export, history, ?profile, settings,
+            view, script, theme, dark, ?pages, ?export, history, ?profile, settings,
           ];
   }
 
