@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
 import '../../core/audio.dart';
@@ -71,6 +71,7 @@ class _MemorizeCardsScreenState extends State<MemorizeCardsScreen> {
   void initState() {
     super.initState();
     _c.addListener(_changed);
+    ReciteBack.instance.lit.addListener(_litChanged);
     _c.cards = true;
     _handlers
       ..onTapWord = _tapWord
@@ -398,6 +399,7 @@ class _MemorizeCardsScreenState extends State<MemorizeCardsScreen> {
     FollowSession.instance.elsewhere.removeListener(_followElsewhere);
     if (identical(FollowSession.instance.owner, this)) FollowSession.instance.stop();
     _scroll.dispose();
+    ReciteBack.instance.lit.removeListener(_litChanged);
     _c.removeListener(_changed);
     _marking.removeListener(_changed);
     _marking.dispose();
@@ -408,6 +410,11 @@ class _MemorizeCardsScreenState extends State<MemorizeCardsScreen> {
   }
 
   bool get _tapReveals => SettingsScope.of(context).memorizeTapReveals;
+
+  /// The reciter moved on to another word: it's lit on its card.
+  void _litChanged() {
+    if (mounted) setState(() {});
+  }
 
   /// Where the last touch came down on the screen (the tap zones).
   Offset _lastDown = Offset.zero;
@@ -442,7 +449,8 @@ class _MemorizeCardsScreenState extends State<MemorizeCardsScreen> {
   void _tapVerseAudio(int g) {
     final clip = _c.clipOf(g);
     if (clip == null) return;
-    ReciteBack.instance.play([clip], rate: SettingsScope.of(context).playbackSpeed);
+    ReciteBack.instance.play([clip], rate: SettingsScope.of(context).playbackSpeed,
+        voice: ReciteBack.reciterFor(SettingsScope.of(context).reciter));
   }
 
   /// A tap on a ۝: the next word when taps reveal; else, once it shows,
@@ -482,7 +490,8 @@ class _MemorizeCardsScreenState extends State<MemorizeCardsScreen> {
     final clips = withBefore ? _c.ayahClips() : [?_c.currentClip];
     if (clips.isEmpty) return;
     final s = SettingsScope.of(context);
-    final err = await ReciteBack.instance.play(clips, rate: s.playbackSpeed);
+    final err = await ReciteBack.instance.play(clips, rate: s.playbackSpeed,
+        voice: ReciteBack.reciterFor(s.reciter));
     if (!mounted) return;
     if (err != null) {
       showQToast(context, err);
@@ -566,6 +575,10 @@ class _MemorizeCardsScreenState extends State<MemorizeCardsScreen> {
             marks: marks,
             markPal: markPaletteForPaper(paper),
             hideFrom: _c.revealedEnd,
+            // The word the reciter is saying, of what's revealed.
+            playAyah: ReciteBack.instance.lit.value?.$1 ?? -1,
+            playWord: ReciteBack.instance.lit.value?.$2 ?? -1,
+            reciting: ReciteBack.instance.lit.value != null,
             handlers: _handlers,
           ),
         ),
@@ -785,7 +798,8 @@ class _MemorizeCardsScreenState extends State<MemorizeCardsScreen> {
                           onPlay: _play,
                           onPlayPage: () => _play(withBefore: true),
                           onPlayClips: (clips) => ReciteBack.instance
-                              .play(clips, rate: SettingsScope.of(context).playbackSpeed),
+                              .play(clips, rate: SettingsScope.of(context).playbackSpeed,
+        voice: ReciteBack.reciterFor(SettingsScope.of(context).reciter)),
                           onListen: kFollowSupported ? _listen : null,
                           listening: _listening,
                           onRepeatChanged: kFollowSupported ? _repeatChanged : null,

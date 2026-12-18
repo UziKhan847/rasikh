@@ -1,5 +1,5 @@
 import 'package:flutter/gestures.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:rasikh/screens/mushaf/tool_circles.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/foundation.dart';

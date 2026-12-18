@@ -1,7 +1,7 @@
 import 'dart:async';
 
 import 'package:file_selector/file_selector.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:qiraah_ui/responsive.dart' show isDesktopPlatform;
 import 'package:record/record.dart' show AudioRecorder, InputDevice;
 

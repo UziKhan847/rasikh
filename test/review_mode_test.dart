@@ -1,8 +1,9 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:rasikh/core/audio.dart';
 import 'package:rasikh/core/l10n.dart';
 import 'package:rasikh/core/marks/marks_model.dart';
 import 'package:rasikh/core/marks/marks_persistence.dart';
@@ -288,7 +289,32 @@ void main() {
     await tester.pumpWidget(_app(s, p, m,
         MushafPageScreen(startPage: _page(_a), script: 'uthmani', review: c)));
     await _settle(tester);
-    expect(find.byTooltip('Ḥuṣarī recites the āyah'), findsOneWidget);
+    expect(find.byTooltip('Recite the āyah'), findsOneWidget);
+
+    // Reciting: pause and stop where repeat and recite stood.
+    await tester.tap(find.byTooltip('Recite the āyah'));
+    await tester.pump();
+    bool lit() => tester
+        .renderObjectList<RenderMushafLine>(find.byType(MushafLineView))
+        .any((r) => r.spec.reciting && r.spec.playAyah == _a.globalAyah);
+    expect(lit(), isTrue, reason: 'the āyah lit as it plays');
+    AyahAudio.instance.playing.value = true; // (the plugin is a stand-in)
+    await tester.pump();
+    expect(find.byTooltip('Recite the āyah'), findsNothing);
+    expect(find.byKey(const ValueKey('review-stop')), findsOneWidget);
+    await tester.tap(find.byTooltip('Pause'));
+    AyahAudio.instance.playing.value = false;
+    await tester.pump();
+    expect(AudioControl.paused.value, isTrue);
+    expect(find.byTooltip('Resume'), findsOneWidget, reason: 'paused, still there');
+    await tester.tap(find.byKey(const ValueKey('review-stop')));
+    for (var i = 0; i < 4; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
+      await tester.pump();
+    }
+    expect(AudioControl.paused.value, isFalse);
+    expect(find.byTooltip('Recite the āyah'), findsOneWidget, reason: 'stopped');
+    expect(lit(), isFalse, reason: 'nothing lit once stopped');
     c.end();
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(seconds: 30));

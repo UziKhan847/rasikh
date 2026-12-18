@@ -403,7 +403,7 @@
   "rpWhere": "صفحة {page} · الجزء {juz} · الحزب {hizb}",
   "rpRange": "{from} – {to}",
   "rpAyahsN": "{n, plural, =1{آية واحدة} other{{n} آيات}}",
-  "rvReciteVerse": "الحصري يتلو الآية",
+  "rvReciteVerse": "تلاوة الآية",
   "mzStartCards": "احفظ ببطاقات الآيات",
   "mzStartCardsSub": "خط كبير، آية بعد آية — بلا التزام بالصفحة",
   "mzShowAyah": "أظهر الآية",

@@ -1,6 +1,6 @@
 // Qiraah — gradients + ornaments (Update 6). No external packages required.
 import 'dart:math' as math;
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 export 'package:qiraah_ui/gradients.dart';
 import 'ornaments/ayah_markers.dart';

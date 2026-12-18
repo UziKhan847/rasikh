@@ -48,6 +48,7 @@ extension _HifzChrome on _MushafPageScreenState {
             !layout.landscape && s.immersive && pad.top >= _kSwitchBand;
         _tajwidInBand = (switchInBand || layout.landscape) &&
             (_script == kOldMadani || hasPrintMargins(_script));
+        _zoomExitAside = switchInBand || layout.landscape;
         final spread = layout.landscape && layout.pages == 'two';
         _setPhoneSpread(spread);
         _setLandscape(layout.landscape && c.maxHeight < 520);
@@ -134,8 +135,9 @@ extension _HifzChrome on _MushafPageScreenState {
               Positioned.fromRect(rect: layout.pager, child: pager!),
               // Zoomed: one tap out, in the line above the page, between the
               // sūrah and the page number. Over the pager, not in that line,
-              // which zooms and pans with the page.
-              if (_zoom)
+              // which zooms and pans with the page. (With room off the page,
+              // it's there instead: see _zoomExit below.)
+              if (_zoom && !_zoomExitAside)
                 () {
                   final inset = layout.landscape ? layout.pagesInset : EdgeInsets.zero;
                   final middle = layout.pager.left + inset.left +
@@ -145,15 +147,7 @@ extension _HifzChrome on _MushafPageScreenState {
                     left: spread
                         ? middle - _kZoomExit / 2
                         : middle - _kPageNumberHalf - _kZoomExit,
-                    child: ToolCircle(
-                      paper: paper,
-                      size: _kZoomExit,
-                      item: DockItem(
-                        icon: AppIcons.close,
-                        tooltip: context.l10n.hzZoomExit,
-                        onTap: (_) => _hifzSetZoom(false),
-                      ),
-                    ),
+                    child: _zoomExit(paper, _kZoomExit),
                   );
                 }(),
               // Choosing pages to export: what to tap, then what's chosen —
@@ -213,7 +207,19 @@ extension _HifzChrome on _MushafPageScreenState {
                   top: 0,
                   height: pad.top,
                   right: c.maxWidth / 2 + _kPageNumberHalf,
-                  child: Center(child: _bookmarkChip(paper, _pendingPage ?? _page)),
+                  child: Center(
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      textDirection: TextDirection.ltr,
+                      spacing: 6,
+                      children: [
+                        // Zoomed: the way out, off the page, left of the
+                        // bookmark.
+                        if (_zoom) _zoomExit(paper, (pad.top - 2).clamp(24.0, _kZoomExit)),
+                        _bookmarkChip(paper, _pendingPage ?? _page),
+                      ],
+                    ),
+                  ),
                 ),
                 // Across the camera from the bookmark: the print's toggle
                 // (1405's colours, Indo-Pak's margins), or a generated page's
@@ -249,6 +255,11 @@ extension _HifzChrome on _MushafPageScreenState {
                     child: layout.landscape
                         // Beside the dock: the switch, and who's reading under it.
                         ? Column(mainAxisSize: MainAxisSize.min, children: [
+                            // Zoomed: the way out, first, off the page.
+                            if (_zoom) ...[
+                              _zoomExit(paper, _kZoomExit),
+                              const SizedBox(height: 8),
+                            ],
                             _viewSwitch(paper, dense: true, axis: Axis.vertical),
                             if (_profileChip(paper) case final chip?) ...[
                               const SizedBox(height: 8),
@@ -615,7 +626,7 @@ extension _HifzChrome on _MushafPageScreenState {
                 ]),
               ),
               // (The button out of zoom stands here, over the line.)
-              if (_zoom)
+              if (_zoom && !_zoomExitAside)
                 const SizedBox(width: _kZoomExit + 4)
               else if (chips)
                 _bookmarkChip(paper, page),
@@ -637,6 +648,18 @@ extension _HifzChrome on _MushafPageScreenState {
       ),
     );
   }
+
+  /// The button out of zoom.
+  Widget _zoomExit(MushafPaper paper, double size) => ToolCircle(
+        key: const ValueKey('zoom-exit'),
+        paper: paper,
+        size: size,
+        item: DockItem(
+          icon: AppIcons.close,
+          tooltip: context.l10n.hzZoomExit,
+          onTap: (_) => _hifzSetZoom(false),
+        ),
+      );
 
   /// A small toggle in the line above the page, like the view switch beside it.
   Widget _headerChip(MushafPaper paper, IconData icon, String tip,

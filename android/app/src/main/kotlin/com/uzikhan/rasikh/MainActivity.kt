@@ -7,13 +7,15 @@ import android.os.Handler
 import android.os.Looper
 import android.os.Bundle
 import android.view.Display
-import io.flutter.embedding.android.FlutterActivity
+import com.ryanheise.audioservice.AudioServiceActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
 // Android leaves many phones (Samsung especially) at 60 Hz unless the app asks
 // for more. On start, ask for the screen's fastest mode at its resolution.
-class MainActivity : FlutterActivity() {
+// AudioServiceActivity: a FlutterActivity sharing its engine with the
+// playback service (the player in the notification).
+class MainActivity : AudioServiceActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         preferFastestMode()

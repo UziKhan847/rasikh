@@ -1,7 +1,7 @@
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'dart:async';
 
 import 'package:flutter/services.dart'
@@ -16,6 +16,7 @@ import 'core/jank_watch.dart';
 import 'core/l10n.dart';
 import 'core/marks/book_mushaf.dart';
 import 'core/marks/marks_store.dart';
+import 'core/now_playing.dart';
 import 'core/mushaf_edition.dart';
 import 'data/original/mushaf_packs.dart';
 import 'core/perf_log.dart';
@@ -29,6 +30,7 @@ import 'core/theme.dart';
 import 'screens/onboarding_screen.dart';
 import 'data/mushaf.dart';
 import 'data/mushaf_atlas.dart';
+import 'data/quran.dart';
 import 'screens/shell/app_shell.dart';
 
 Future<void> main() async {
@@ -94,6 +96,8 @@ Future<void> main() async {
     MarksStore.ayahWords = (g) => MushafRepo.wordCount('uthmani', g);
     unawaited(MushafRepo.ensure('uthmani').then((_) => marks.respan()));
   });
+  // What's playing, in the notification and the system's media controls.
+  unawaited(_startNowPlaying(settings));
   // Slow-frame logging in profile builds (or with MUSHAF_PERF=true).
   PerfLog.start();
   // A device that keeps dropping frames is offered Lite mode, once.
@@ -105,6 +109,25 @@ Future<void> main() async {
       sync: sync,
       profiles: profiles,
       fluency: fluency));
+}
+
+/// The system's media controls (see now_playing.dart): what's playing named
+/// in the app's language — the sūrah and āyah (and word), and who recites.
+Future<void> _startNowPlaying(AppSettings settings) async {
+  final names = {for (final m in await QuranRepo.meta()) m.n: m.tname};
+  AppLocalizations l() => lookupAppLocalizations(Locale(settings.language));
+  await NowPlaying.start(channelName: l().recitation, (item) {
+    final t = l();
+    final surah = names[item.surah] ?? '${item.surah}';
+    final ref = '${item.surah}:${item.ayah}';
+    if (item.word > 0) return (t.wordN(surah, ref, item.word), t.wordByWord);
+    final who = switch (item.reciter) {
+      'husary' => t.husaryName,
+      'alafasy' => t.afasyName,
+      _ => t.alTunaiji,
+    };
+    return ('$surah · $ref', who);
+  });
 }
 
 class QiraahArabiyyahApp extends StatelessWidget {

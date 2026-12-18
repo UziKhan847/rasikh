@@ -8,6 +8,8 @@ import 'package:audioplayers/audioplayers.dart';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 
+import 'recite_back.dart';
+
 /// Where downloaded recitation lives: `{appDocs}/noor_quran` on phones
 /// (each app has its own private folder there). On computers that would be
 /// `~/Documents/noor_quran`, which Qirāʼah Arabiyyah also uses — so Rāsikh
@@ -282,7 +284,13 @@ class WbwAudio {
       await _player.play(
           f != null ? DeviceFileSource(f.path) : UrlSource(url(s, v, w)));
       if (rate != 1) await _player.setPlaybackRate(rate);
-      await done.future.timeout(const Duration(seconds: 20));
+      // A word's 20 s at most — not counting time spent paused.
+      var waited = Duration.zero;
+      const step = Duration(milliseconds: 250);
+      while (!done.isCompleted && waited < const Duration(seconds: 20)) {
+        await Future.any([done.future, Future<void>.delayed(step)]);
+        if (!AudioControl.paused.value) waited += step;
+      }
     } catch (_) {
       // skip unplayable word and continue the sequence
     } finally {
@@ -303,10 +311,12 @@ class WbwAudio {
     _active?.cancel();
     final handle = PlaybackHandle();
     _active = handle;
+    AudioControl.paused.value = false;
     playing.value = true;
     () async {
       for (var w = firstWord; w <= lastWord; w++) {
         if (handle.cancelled) break;
+        AudioControl.item.value = PlayingItem(surah, ayah, word: w);
         onWord(w - 1);
         await _playToEnd(surah, ayah, w);
       }
@@ -322,8 +332,12 @@ class WbwAudio {
   Future<void> stop() async {
     _active?.cancel();
     playing.value = false;
+    AudioControl.paused.value = false;
     await _player.stop();
   }
+
+  Future<void> _pause() => _player.pause();
+  Future<void> _resume() => _player.resume();
 
   /// Download every word of a surah for offline playback. Reports
   /// (done, total) — `done` always advances so the progress UI reaches
@@ -703,6 +717,7 @@ class AyahAudio {
     _hook();
     try {
       await WbwAudio.instance.stop();
+      AudioControl.item.value = PlayingItem(s, v, reciter: reciter);
       segments = null;
       fellBack = false;
       pos.value = Duration.zero;
@@ -759,6 +774,7 @@ class AyahAudio {
 
   Future<void> stop() async {
     segments = null;
+    AudioControl.paused.value = false;
     await _player.stop();
   }
 
@@ -960,4 +976,83 @@ class _VerseAudio {
   final String url;
   final List<List<int>>? segments; // verse-relative [word0, startMs, endMs]
   const _VerseAudio(this.url, this.segments);
+}
+
+/// What's playing: an āyah (in [reciter]'s voice) or one of its words.
+@immutable
+class PlayingItem {
+  final int surah, ayah;
+
+  /// The word (1-based, quran.com's numbering) when one word plays; 0 for
+  /// the āyah.
+  final int word;
+  final String? reciter;
+  const PlayingItem(this.surah, this.ayah, {this.word = 0, this.reciter});
+
+  @override
+  bool operator ==(Object other) =>
+      other is PlayingItem &&
+      other.surah == surah &&
+      other.ayah == ayah &&
+      other.word == word &&
+      other.reciter == reciter;
+
+  @override
+  int get hashCode => Object.hash(surah, ayah, word, reciter);
+}
+
+/// The app's audio as one: what's playing, pausing it, and stopping it all
+/// — for the screens' own buttons and the system's media controls
+/// (see now_playing.dart) alike.
+abstract final class AudioControl {
+  /// What's playing, or last played (null once stopped).
+  static final ValueNotifier<PlayingItem?> item = ValueNotifier(null);
+
+  /// Paused part-way (an āyah or a word), to be resumed.
+  static final ValueNotifier<bool> paused = ValueNotifier(false);
+
+  /// Something is sounding now (not paused).
+  static bool get isPlaying =>
+      !paused.value &&
+      (AyahAudio.instance.playing.value || WbwAudio.instance.playing.value);
+
+  /// An āyah is playing or paused (not single words).
+  static bool get verseOn =>
+      AyahAudio.instance.playing.value ||
+      (paused.value && !WbwAudio.instance.playing.value);
+
+  static final StreamController<void> _stopped = StreamController.broadcast();
+
+  /// Everything was stopped ([stopAll]): screens let go of the word they
+  /// light.
+  static Stream<void> get stopped => _stopped.stream;
+
+  /// Pauses what's playing, or resumes what's paused.
+  static Future<void> togglePause() async {
+    final wbw = WbwAudio.instance;
+    if (paused.value) {
+      paused.value = false;
+      if (wbw.playing.value) {
+        await wbw._resume();
+      } else {
+        await AyahAudio.instance.resume();
+      }
+    } else if (AyahAudio.instance.playing.value) {
+      paused.value = true;
+      await AyahAudio.instance.pause();
+    } else if (wbw.playing.value) {
+      paused.value = true;
+      await wbw._pause();
+    }
+  }
+
+  /// Stops it all: the word, the āyah, memorize's recitation.
+  static Future<void> stopAll() async {
+    // Said first: the screens let go at once, whatever the players take.
+    paused.value = false;
+    item.value = null;
+    _stopped.add(null);
+    // (ReciteBack's stop stops the word and the āyah players too.)
+    await ReciteBack.instance.stop();
+  }
 }

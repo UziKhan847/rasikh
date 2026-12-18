@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -108,7 +108,10 @@ void main() {
     await tester.pumpWidget(_app(s, p, const MushafPageScreen(startPage: 50)));
     await _settleAsync(tester);
     SnapshotController moving() =>
-        tester.widget<SnapshotWidget>(find.byType(SnapshotWidget).first).controller;
+        // (The pages' own: the route's transition has snapshots too.)
+        tester.widget<SnapshotWidget>(find.descendant(
+                of: find.byType(PageView), matching: find.byType(SnapshotWidget))
+            .first).controller;
     expect(moving().allowSnapshotting, isFalse);
     final g = await tester.startGesture(tester.getCenter(find.byType(PageView)));
     for (var i = 0; i < 3; i++) {

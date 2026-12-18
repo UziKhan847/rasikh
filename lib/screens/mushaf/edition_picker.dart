@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:qiraah_ui/responsive.dart' show isDesktopPlatform;
 
 import '../../core/l10n.dart';

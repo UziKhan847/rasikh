@@ -1,4 +1,6 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -352,6 +354,54 @@ void main() {
     expect(r.bottom, lessThanOrEqualTo(46));
     expect(r.right, greaterThan(400), reason: 'the corner');
     expect(juzRight(tester), right);
+    await tester.pump(const Duration(milliseconds: 500)); // the save
+  });
+
+  testWidgets('zoomed, the way out stands off the page: in the band by the '
+      'camera (immersive), beside the dock on its side', (tester) async {
+    final (s, p, m) = await boot();
+    s.immersive = true;
+    await pump(tester, s, p, m);
+    tester.view.padding = const FakeViewPadding(top: 46);
+    addTearDown(tester.view.resetPadding);
+    await tester.pumpAndSettle();
+
+    Future<void> zoom() async {
+      final mid = tester.getCenter(find.byType(MushafLineView).first);
+      final mouse = TestPointer(1, PointerDeviceKind.mouse);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendEventToBinding(mouse.hover(mid));
+      await tester.sendEventToBinding(mouse.scroll(const Offset(0, -100)));
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pumpAndSettle();
+    }
+
+    final exit = find.byKey(const ValueKey('zoom-exit'));
+    void clearOfText() {
+      final r = tester.getRect(exit);
+      for (final l in tester.renderObjectList<RenderMushafLine>(find.byType(MushafLineView))) {
+        if (!l.attached) continue;
+        final lr = l.localToGlobal(Offset.zero) & l.size;
+        expect(r.overlaps(lr), isFalse, reason: 'over a line of the page');
+      }
+    }
+
+    await zoom();
+    expect(exit, findsOneWidget);
+    expect(tester.getRect(exit).bottom, lessThanOrEqualTo(46), reason: 'in the band');
+    clearOfText();
+
+    // On its side (a computer's window too): in the column beside the dock.
+    tester.view.padding = FakeViewPadding.zero;
+    tester.view.physicalSize = const Size(1200, 700);
+    await tester.pumpAndSettle();
+    if (exit.evaluate().isEmpty) await zoom();
+    expect(exit, findsOneWidget);
+    clearOfText();
+    expect(tester.getCenter(exit).dx, greaterThan(1000), reason: 'by the dock');
+    await tester.tap(exit);
+    await tester.pumpAndSettle();
+    expect(exit, findsNothing);
     await tester.pump(const Duration(milliseconds: 500)); // the save
   });
 

@@ -1,4 +1,6 @@
-import 'package:flutter/material.dart';
+import 'dart:async';
+
+import 'package:material_ui/material_ui.dart';
 import 'rep_counter.dart' show canCountReps, countRep, uncountRep;
 import 'package:flutter/services.dart';
 
@@ -188,7 +190,10 @@ class _ReviewCardsScreenState extends State<ReviewCardsScreen> {
   bool _ending = false;
 
   /// The āyah's recitation, paused from the audio bar.
-  bool _paused = false;
+  /// The āyah's recitation, paused (here, or from the notification).
+  bool get _paused => AudioControl.paused.value;
+
+  StreamSubscription<void>? _stoppedSub;
 
   ReviewController get _c => widget.controller;
 
@@ -196,6 +201,10 @@ class _ReviewCardsScreenState extends State<ReviewCardsScreen> {
   void initState() {
     super.initState();
     _c.addListener(_follow);
+    AudioControl.paused.addListener(_pausedChanged);
+    _stoppedSub = AudioControl.stopped.listen((_) {
+      if (mounted && (_playAyah >= 0 || _reciting)) _clearPlaying();
+    });
     _handlers
       ..onTapWord = _playWordAudio
       ..onLongPressWord = _showWord
@@ -218,6 +227,8 @@ class _ReviewCardsScreenState extends State<ReviewCardsScreen> {
   @override
   void dispose() {
     _c.removeListener(_follow);
+    AudioControl.paused.removeListener(_pausedChanged);
+    _stoppedSub?.cancel();
     _pages.dispose();
     WbwAudio.instance.stop();
     AyahAudio.instance.stop();
@@ -249,7 +260,6 @@ class _ReviewCardsScreenState extends State<ReviewCardsScreen> {
     AyahAudio.instance.stop();
     final (surah, ayah) = MushafRepo.surahAyahOf(wd.ayah);
     setState(() {
-      _paused = false;
       _reciting = false;
       _playAyah = wd.ayah;
       _playWord = wd.wordIdx;
@@ -271,7 +281,6 @@ class _ReviewCardsScreenState extends State<ReviewCardsScreen> {
     final s = SettingsScope.of(context);
     final (surah, ayah) = MushafRepo.surahAyahOf(g);
     setState(() {
-      _paused = false;
       _reciting = true;
       _playAyah = g;
       _playWord = -1;
@@ -281,7 +290,7 @@ class _ReviewCardsScreenState extends State<ReviewCardsScreen> {
     final err = await AyahAudio.instance.play(
       surah,
       ayah,
-      reciter: ReciteBack.reciter,
+      reciter: ReciteBack.reciterFor(s.reciter),
     );
     if (!mounted) return;
     if (err != null) {
@@ -301,24 +310,22 @@ class _ReviewCardsScreenState extends State<ReviewCardsScreen> {
   }
 
   /// The āyah's recitation: paused, or on again from where it stopped.
-  void _pauseResume() {
-    if (_paused) {
-      AyahAudio.instance.resume();
-    } else {
-      AyahAudio.instance.pause();
-    }
-    setState(() => _paused = !_paused);
+  void _pauseResume() => AudioControl.togglePause();
+
+  void _pausedChanged() {
+    if (mounted) setState(() {});
   }
+
+  void _clearPlaying() => setState(() {
+        _reciting = false;
+        _playAyah = -1;
+        _playWord = -1;
+      });
 
   void _stopAudio() {
     WbwAudio.instance.stop();
     AyahAudio.instance.stop();
-    setState(() {
-      _paused = false;
-      _reciting = false;
-      _playAyah = -1;
-      _playWord = -1;
-    });
+    _clearPlaying();
   }
 
   /// The muṣḥaf review's keys: Space and Backspace (or the arrows) step,

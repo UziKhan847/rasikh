@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -495,6 +495,72 @@ void main() {
     expect(find.byType(MushafPageScreen), findsOneWidget);
     expect(find.byType(MemorizeBar), findsOneWidget);
     expect(p.lastMushafPage, 2);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 1));
+  });
+
+  test('the word lit while reciting is never past the last revealed', () {
+    final g = MushafRepo.globalAyahOf(2, 2);
+    expect(ReciteBack.litWord(g, 1, 3), 1);
+    expect(ReciteBack.litWord(g, 5, 3), 3, reason: 'not a hidden word');
+  });
+
+  testWidgets('memorizing: the reciter\'s word is lit on the page, and on the '
+      'card', (tester) async {
+    tester.view.physicalSize = const Size(430, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    addTearDown(() => ReciteBack.instance.lit.value = null);
+    final (s, p) = await boot();
+    await tester.pumpWidget(app(s, p, 50));
+    await settle(tester);
+    await startMemorize(tester);
+    await tester.tap(find.byTooltip('Rest of the āyah'));
+    await settle(tester);
+
+    // A revealed word of the āyah, on screen.
+    final r = onScreen(tester).firstWhere((x) => x.spec.line.words.indexed
+        .any((e) => !e.$2.isMarker && !x.spec.isHidden(e.$1)));
+    final w = r.spec.line.words.indexed
+        .firstWhere((e) => !e.$2.isMarker && !r.spec.isHidden(e.$1))
+        .$2;
+    bool lit() => onScreen(tester).any((x) =>
+        x.spec.reciting && x.spec.playAyah == w.ayah && x.spec.playWord == w.wordIdx);
+    expect(lit(), isFalse);
+    ReciteBack.instance.lit.value = (w.ayah, w.wordIdx);
+    await settle(tester);
+    expect(lit(), isTrue, reason: 'the word being recited');
+    ReciteBack.instance.lit.value = null;
+    await settle(tester);
+    expect(lit(), isFalse, reason: 'done reciting');
+
+    // The cards: the same word, on its card.
+    await tester.pumpWidget(const SizedBox());
+    final c = MemorizeController.startAt('uthmani', 2);
+    s.memorizeCardsView = 'single';
+    await tester.pumpWidget(SettingsScope(
+      settings: s,
+      child: ProgressScope(
+        progress: p,
+        child: MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          locale: const Locale('en'),
+          home: MemorizeCardsScreen(controller: c),
+        ),
+      ),
+    ));
+    await settle(tester);
+    await tester.tap(find.text('Next word'));
+    await settle(tester);
+    final g = c.viewAyah;
+    ReciteBack.instance.lit.value = (g, 0);
+    await settle(tester);
+    final v = tester.widget<VerseView>(find.byType(VerseView));
+    expect((v.playAyah, v.playWord, v.reciting), (g, 0, true));
+    ReciteBack.instance.lit.value = null;
+    await settle(tester);
+    expect(tester.widget<VerseView>(find.byType(VerseView)).playAyah, -1);
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(seconds: 1));
   });

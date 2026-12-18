@@ -1,7 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/gestures.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart' show RenderProxyBox;
 import 'package:flutter/scheduler.dart' show SchedulerBinding;
 import 'package:flutter/services.dart';
@@ -373,6 +373,11 @@ class _MushafPageScreenState extends State<MushafPageScreen>
   /// Madani 1405's tajwīd switch is up top (immersive, room by the camera;
   /// or beside the dock in landscape), not in the edition popover.
   bool _tajwidInBand = false;
+
+  /// Zoomed, the button out of it stands off the page: in the band by the
+  /// camera (immersive) or in the column beside the dock (on its side, and
+  /// on a computer) — not over the line above the page.
+  bool _zoomExitAside = false;
   bool get _dockLeft => _dockLeftOn.value;
 
   /// The muṣḥaf home's ⋯ fan, open; its button (the fan's popovers open
@@ -418,6 +423,10 @@ class _MushafPageScreenState extends State<MushafPageScreen>
   bool _warnedFallback = false;
   StreamSubscription<void>? _doneSub;
 
+  /// Everything stopped from outside the screen (the notification, the
+  /// review bar): nothing lit any more.
+  StreamSubscription<void>? _stoppedSub;
+
   // ── marking ──
   final _marking = MarkingController();
 
@@ -462,6 +471,8 @@ class _MushafPageScreenState extends State<MushafPageScreen>
     displayRotationChanges.addListener(_rotationChanged);
     initRecitationTracking();
     _doneSub = AyahAudio.instance.onComplete.listen(_onVerseDone);
+    _stoppedSub = AudioControl.stopped.listen(_onAudioStopped);
+    ReciteBack.instance.lit.addListener(_onReciteBackLit);
     _marking.addListener(_onMarking);
     FollowSession.instance.word.addListener(_followWordL);
     FollowSession.instance.jumps.addListener(_followJumpL);
@@ -1256,7 +1267,8 @@ class _MushafPageScreenState extends State<MushafPageScreen>
     await ReciteBack.instance.stop();
     _stopAudio();
     if (!mounted) return;
-    final err = await ReciteBack.instance.play(clips, rate: SettingsScope.of(context).playbackSpeed);
+    final err = await ReciteBack.instance.play(clips, rate: SettingsScope.of(context).playbackSpeed,
+        voice: ReciteBack.reciterFor(SettingsScope.of(context).reciter));
     if (mounted && err != null) showQToast(context, err);
   }
 
@@ -1276,7 +1288,8 @@ class _MushafPageScreenState extends State<MushafPageScreen>
     if (clips.isEmpty) return;
     _stopAudio();
     final s = SettingsScope.of(context);
-    final err = await ReciteBack.instance.play(clips, rate: s.playbackSpeed);
+    final err = await ReciteBack.instance.play(clips, rate: s.playbackSpeed,
+        voice: ReciteBack.reciterFor(s.reciter));
     if (!mounted) return;
     if (err != null) {
       showQToast(context, err);
@@ -1420,7 +1433,8 @@ class _MushafPageScreenState extends State<MushafPageScreen>
     if (clip == null || !_memoShows(MushafWord('', g, -1))) return;
     _stopAudio();
     ReciteBack.instance.play([clip],
-        rate: SettingsScope.of(context).playbackSpeed);
+        rate: SettingsScope.of(context).playbackSpeed,
+        voice: ReciteBack.reciterFor(SettingsScope.of(context).reciter));
   }
 
   /// Holding a revealed word opens its sheet (mark a stumble right there).
@@ -1462,7 +1476,8 @@ class _MushafPageScreenState extends State<MushafPageScreen>
     final w = _review?.current?.ref;
     if (w == null) return;
     if (verse || w.isWholeAyah) {
-      _playVerse(w.globalAyah, userTap: false, reciter: ReciteBack.reciter);
+      _playVerse(w.globalAyah,
+          userTap: false, reciter: ReciteBack.reciterFor(SettingsScope.of(context).reciter));
     } else {
       _playWordAudio(MushafWord('', w.globalAyah, w.word0));
     }
@@ -1700,6 +1715,8 @@ class _MushafPageScreenState extends State<MushafPageScreen>
     displayRotationChanges.removeListener(_rotationChanged);
     disposeRecitationTracking();
     _doneSub?.cancel();
+    _stoppedSub?.cancel();
+    ReciteBack.instance.lit.removeListener(_onReciteBackLit);
     HardwareKeyboard.instance.removeHandler(_pickKeys);
     if (_spanFrom != null) {
       GestureBinding.instance.pointerRouter.removeGlobalRoute(_spanRoute);
@@ -2192,6 +2209,20 @@ class _MushafPageScreenState extends State<MushafPageScreen>
     _playVerse(global, userTap: false);
   }
 
+  /// Memorize's recitation moved to another word: only the pages listen.
+  void _onReciteBackLit() {
+    if (mounted && _memorizing) _recitedTick.value++;
+  }
+
+  void _onAudioStopped(void _) {
+    if (!mounted || (_playAyah < 0 && !_reciting)) return;
+    setState(() {
+      _playAyah = -1;
+      _playWord = -1;
+      _reciting = false;
+    });
+  }
+
   void _stopAudio() {
     WbwAudio.instance.stop();
     AyahAudio.instance.stop();
@@ -2261,11 +2292,7 @@ class _MushafPageScreenState extends State<MushafPageScreen>
 
   void _togglePlay() {
     if (_reciting) {
-      if (AyahAudio.instance.playing.value) {
-        AyahAudio.instance.pause();
-      } else {
-        AyahAudio.instance.resume();
-      }
+      AudioControl.togglePause();
     } else {
       final fv = MushafRepo.firstVerseOfPage(_script, _page);
       _playVerse(MushafRepo.globalAyahOf(fv.$1, fv.$2), userTap: false);
@@ -3018,9 +3045,11 @@ class _MushafPageScreenState extends State<MushafPageScreen>
     final (lo, hi) = _ayahsOn(page);
     // Following lights its word (and tints its āyah) as recitation does.
     final follow = _followPlace;
-    final hlAyah = follow?.$1 ?? _playAyah;
-    final hlWord = follow?.$2 ?? _playWord;
-    final hlReciting = follow != null || _reciting;
+    // Memorizing: the word the reciter is saying of what's revealed.
+    final told = _memorizing ? ReciteBack.instance.lit.value : null;
+    final hlAyah = follow?.$1 ?? told?.$1 ?? _playAyah;
+    final hlWord = follow?.$2 ?? told?.$2 ?? _playWord;
+    final hlReciting = follow != null || told != null || _reciting;
     final mine = hlAyah >= 0 && hlAyah >= lo && hlAyah <= hi;
     // Memorizing (revision too): a word's marks appear as the word does —
     // hidden words draw nothing, marks included. Each page gets only its

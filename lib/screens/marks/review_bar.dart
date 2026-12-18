@@ -1,5 +1,6 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
+import '../../core/audio.dart' show AudioControl, AyahAudio;
 import '../../core/fluency/fluency_store.dart' show Recall;
 import '../../core/l10n.dart';
 import '../../core/marks/marks_model.dart';
@@ -157,21 +158,48 @@ class ReviewBar extends StatelessWidget {
               c.hasNext ? c.next : null),
           icon(AppIcons.chevronRight, context.l10n.rvPrev,
               c.hasPrev ? c.prev : null),
-          Tooltip(
-            message: context.l10n.rvRepeatHint,
-            child: InkWell(
-              borderRadius: BorderRadius.circular(999),
-              onTap: m == null ? null : onRepeatWord,
-              onLongPress: m == null ? null : onRepeatVerse,
-              child: Padding(
-                padding: const EdgeInsets.all(10),
-                child: Icon(AppIcons.repeat,
-                    color: m == null ? sub.withValues(alpha: .5) : ink),
-              ),
-            ),
+          // An āyah reciting (or paused): pause or resume it, and stop it,
+          // where repeat and recite stand.
+          ListenableBuilder(
+            listenable: Listenable.merge(
+                [AyahAudio.instance.playing, AudioControl.paused]),
+            builder: (context, _) {
+              if (AudioControl.verseOn) {
+                final paused = AudioControl.paused.value;
+                return Row(mainAxisSize: MainAxisSize.min, children: [
+                  IconButton(
+                    key: const ValueKey('review-pause'),
+                    tooltip: paused ? context.l10n.resume : context.l10n.pause,
+                    onPressed: AudioControl.togglePause,
+                    icon: Icon(paused ? AppIcons.play : AppIcons.pause, color: accent),
+                  ),
+                  IconButton(
+                    key: const ValueKey('review-stop'),
+                    tooltip: context.l10n.stop,
+                    onPressed: AudioControl.stopAll,
+                    icon: Icon(AppIcons.stop, color: ink),
+                  ),
+                ]);
+              }
+              return Row(mainAxisSize: MainAxisSize.min, children: [
+                Tooltip(
+                  message: context.l10n.rvRepeatHint,
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(999),
+                    onTap: m == null ? null : onRepeatWord,
+                    onLongPress: m == null ? null : onRepeatVerse,
+                    child: Padding(
+                      padding: const EdgeInsets.all(10),
+                      child: Icon(AppIcons.repeat,
+                          color: m == null ? sub.withValues(alpha: .5) : ink),
+                    ),
+                  ),
+                ),
+                icon(AppIcons.recite, context.l10n.rvReciteVerse,
+                    m == null ? null : onRepeatVerse),
+              ]);
+            },
           ),
-          icon(AppIcons.recite, context.l10n.rvReciteVerse,
-              m == null ? null : onRepeatVerse),
           // How many times it's been recited over; at a target, on.
           RepCounter(
             store: c.store,

@@ -6,7 +6,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'button_guide.dart';
 import 'keyboard_sheet.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../core/fluency/fluency_store.dart' show FluencyScope;
 import '../core/edition_theme.dart';
